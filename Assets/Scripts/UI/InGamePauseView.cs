@@ -20,7 +20,7 @@ public class InGamePauseView : MonoBehaviour
     [SerializeField] SettingsPanelView settingsPanel;
 
     CoopTeamPanel team;
-    LoadGameConfirmView leaveAfterSaveFailure;
+    LoadGameConfirmView leaveConfirmation;
     public bool IsOpen => root != null && root.activeSelf;
 
     void Awake()
@@ -87,7 +87,7 @@ public class InGamePauseView : MonoBehaviour
 
         if (Input.GetKeyDown(KeyCode.Escape))
         {
-            if (leaveAfterSaveFailure && leaveAfterSaveFailure.IsOpen) { leaveAfterSaveFailure.Hide(); return; }
+            if (leaveConfirmation && leaveConfirmation.IsOpen) { leaveConfirmation.Hide(); return; }
             if (team && team.gameObject.activeSelf) { team.gameObject.SetActive(false); return; }
             if (settingsPanel != null && settingsPanel.IsOpen)
             {
@@ -120,7 +120,7 @@ public class InGamePauseView : MonoBehaviour
 
     bool PointerOverOverlay()
     {
-        return (leaveAfterSaveFailure && leaveAfterSaveFailure.IsOpen) || (team && team.gameObject.activeSelf) || (loadGamePanel != null && loadGamePanel.IsOpen)
+        return (leaveConfirmation && leaveConfirmation.IsOpen) || (team && team.gameObject.activeSelf) || (loadGamePanel != null && loadGamePanel.IsOpen)
             || (saveGamePanel != null && saveGamePanel.IsOpen)
             || (settingsPanel != null && settingsPanel.IsOpen);
     }
@@ -201,7 +201,7 @@ public class InGamePauseView : MonoBehaviour
 
     public void Hide()
     {
-        if (leaveAfterSaveFailure) leaveAfterSaveFailure.Hide();
+        if (leaveConfirmation) leaveConfirmation.Hide();
         if (loadGamePanel != null)
             loadGamePanel.Hide();
         if (saveGamePanel != null)
@@ -305,31 +305,39 @@ public class InGamePauseView : MonoBehaviour
 
     void OnQuit()
     {
-        if (leaveAfterSaveFailure && leaveAfterSaveFailure.IsOpen) return;
-        if (CoopSession.InShop && CoopSession.Rooms?.IsHost == true && CoopShopCards.Active != null &&
-            !CoopShopCards.Active.FlushCheckpoint())
+        if (leaveConfirmation && leaveConfirmation.IsOpen) return;
+        if (CoopSession.InShop && CoopSession.Rooms?.IsHost == true)
         {
-            SetSaveCaption("save.failed");
-            if (!leaveAfterSaveFailure && loadGamePanel)
-            {
-                var template = loadGamePanel.GetComponentInChildren<LoadGameConfirmView>(true);
-                if (template)
-                {
-                    leaveAfterSaveFailure = Instantiate(template, root.transform, false);
-                    leaveAfterSaveFailure.Show();
-                    var message = leaveAfterSaveFailure.transform.Find("Band/Message");
-                    var localized = message.GetComponent<LocalizedText>() ?? message.gameObject.AddComponent<LocalizedText>();
-                    localized.SetKey("coop.leave_unsaved");
-                    leaveAfterSaveFailure.YesButton.onClick = new Button.ButtonClickedEvent();
-                    leaveAfterSaveFailure.NoButton.onClick = new Button.ButtonClickedEvent();
-                    leaveAfterSaveFailure.YesButton.onClick.AddListener(LeaveToMenu);
-                    leaveAfterSaveFailure.NoButton.onClick.AddListener(leaveAfterSaveFailure.Hide);
-                }
-            }
-            if (leaveAfterSaveFailure) leaveAfterSaveFailure.Show();
+            ConfirmLeave("coop.close_shop", SaveAndLeave);
             return;
         }
         LeaveToMenu();
+    }
+
+    void SaveAndLeave()
+    {
+        if (CoopShopCards.Active != null && CoopShopCards.Active.FlushCheckpoint()) { LeaveToMenu(); return; }
+        SetSaveCaption("save.failed");
+        ConfirmLeave("coop.leave_unsaved", LeaveToMenu);
+    }
+
+    void ConfirmLeave(string key, UnityEngine.Events.UnityAction confirm)
+    {
+        if (!leaveConfirmation)
+        {
+            var template = loadGamePanel ? loadGamePanel.GetComponentInChildren<LoadGameConfirmView>(true) : null;
+            if (!template) { Debug.LogError("Missing co-op exit confirmation template."); return; }
+            leaveConfirmation = Instantiate(template, root.transform, false);
+            leaveConfirmation.Show();
+            leaveConfirmation.NoButton.onClick = new Button.ButtonClickedEvent();
+            leaveConfirmation.NoButton.onClick.AddListener(leaveConfirmation.Hide);
+        }
+        var message = leaveConfirmation.transform.Find("Band/Message");
+        var localized = message.GetComponent<LocalizedText>() ?? message.gameObject.AddComponent<LocalizedText>();
+        localized.SetKey(key);
+        leaveConfirmation.YesButton.onClick = new Button.ButtonClickedEvent();
+        leaveConfirmation.YesButton.onClick.AddListener(confirm);
+        leaveConfirmation.Show();
     }
 
     void SetSaveCaption(string key)

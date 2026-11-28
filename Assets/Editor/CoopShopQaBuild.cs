@@ -40,6 +40,7 @@ public static class CoopShopQaBuild
         File.WriteAllLines(Path.Combine(data, "app.info"), new[] { Company, Product });
         if (!File.ReadAllLines(Path.Combine(data, "boot.config")).Contains("disableaudio=1"))
             throw new BuildFailedException("Native audio mute missing from QA player.");
+        File.WriteAllText(Path.Combine(data, "background-qa.version"), "1");
         UnityEngine.Debug.Log("Isolated co-op QA player built at " + exe);
     }
 

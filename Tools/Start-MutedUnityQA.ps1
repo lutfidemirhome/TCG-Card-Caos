@@ -17,6 +17,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 $source = Join-Path $PSScriptRoot 'MutedUnityQA.cs'
+$desktopSource = Join-Path $PSScriptRoot 'UnityQaDesktop.cs'
 $cache = Join-Path (Split-Path $PSScriptRoot) 'Library\MutedAudioQA'
 [void][IO.Directory]::CreateDirectory($cache)
 # Two simultaneous peer launches share one generated binary and one data junction.
@@ -48,13 +49,13 @@ try {
     }
     $binary = Join-Path $folder 'MutedUnityQA.exe'
     $fingerprint = Join-Path $folder 'MutedUnityQA.sha256'
-    $hash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+    $hash = ((Get-FileHash -LiteralPath $source,$desktopSource -Algorithm SHA256).Hash) -join '-'
     if (!(Test-Path -LiteralPath $binary) -or !(Test-Path -LiteralPath $fingerprint) -or (Get-Content -LiteralPath $fingerprint -Raw).Trim() -ne $hash) {
         if ((Test-Path -LiteralPath $binary) -and !(Test-Path -LiteralPath $fingerprint)) { throw "Refusing to overwrite unknown file $binary" }
         $build = Join-Path $folder ('MutedUnityQA.' + [Guid]::NewGuid().ToString('N') + '.exe')
         try {
             $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-            & $compiler /nologo /optimize+ /platform:x64 /target:exe "/out:$build" $source
+            & $compiler /nologo /optimize+ /platform:x64 /target:exe "/out:$build" $source $desktopSource
             if ($LASTEXITCODE -ne 0) { throw 'Windows audio guard build failed.' }
             [IO.File]::Copy($build,$binary,$true)
             [IO.File]::WriteAllText($fingerprint,$hash)
@@ -81,7 +82,8 @@ $start.UseShellExecute = $false
 $start.CreateNoWindow = $true
 $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
 $start.EnvironmentVariables['TCG_MUTED_QA_PROOF_DIR'] = $proof
-$process = [Diagnostics.Process]::Start($start)
+if (!('UnityQaDesktop' -as [type])) { Add-Type -Path $desktopSource }
+$process = [UnityQaDesktop]::Start($start, $proof)
 if ($PassThru) { return $process }
 $process.WaitForExit()
 $log = Join-Path $proof ("audio-guard-{0}.log" -f $process.Id)

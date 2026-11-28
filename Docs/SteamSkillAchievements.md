@@ -2,6 +2,8 @@
 
 Güncel katalog: **46 başarım = 45 raf hedefi + `SHOP_COMPLETE`**. Oyunu bitirme başarımı 12 Ekim 2026 tarihinde tam oyun **5125130** için yayımlandı; ayrıntılar en alttadır.
 
+Co-op mağazasında ev sahibi ve misafir aynı kuralla başarım kazanır. Oyuncunun mağazaya bağlandığı sıradaki raf sayısı başlangıç kabul edilir. Örneğin 10 rafı tamamlanmış bir mağazaya gelen oyuncu ekiple 11. rafı tamamlarsa 11 raf başarımını kazanır. `SHOP_COMPLETE` mağaza tamamlanırken içeride olan oyunculara verilir. Kazanılan eşikler her Steam hesabı için ayrı tutulur.
+
 11 Ekim 2026 tarihindeki düzeltmeyle katalog **45 başarıma** indirildi (tam oyun App ID **5125130**). Önceki 48 kayıtlı yayındaki `SKILL_ROWS_013`, `SKILL_ROWS_015` ve `SKILL_ROWS_017` kaldırıldı; kalan API adları ve Steam token kimlikleri korundu. Düzeltmenin yayın durumu aşağıdaki bölümde kayıtlıdır. Eski kart/paket hedefleri oyundaki gerçek raf hedefleriyle değiştirildi. Her başarımın 256×256 renkli simgesi ve ortak gri kilit simgesi yüklendi. Oyunun 12 dili ve Steam tarafında zaten açık olan Portekiz Portekizcesi dahil 13 dilde ad/açıklama mevcut. Bu işlem oyunun çıkışını başlatmadı; build, depot ve çıkış tarihi değiştirilmedi.
 
 Bağlantı **Steamworks.NET 2025.164.1** kullanır; Standalone için `TCG_STEAMWORKS_NET` zaten etkindir. Başarım kurulumunda oyun davranışı korunmuştur. Sonraki Windows test hazırlığında sağlayıcıya yalnız `TCG_STEAM_TEST` tanımlı build'de çalışan tanılama eklendi; ayrıntılar aşağıdadır. 11 Ekim 2026'da kullanıcı Windows laptopta gerçek Steam hesabıyla ilk başarımı kazandı; yeniden açılışta aynı başarım Steam'den açık olarak okundu. Hesap başarımları sıfırlanmadı.

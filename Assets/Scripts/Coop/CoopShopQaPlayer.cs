@@ -134,7 +134,11 @@ public partial class CoopShopQaPlayer : MonoBehaviour
     {
         while (!CoopSession.CanEnter)
             yield return null;
-        if (mode == "store")
+        if (mode == "background")
+            yield return BackgroundSteps();
+        else if (mode == "full-shop")
+            yield return FullScene();
+        else if (mode == "store")
             yield return Store();
         else
             yield return RunPeerScenario();

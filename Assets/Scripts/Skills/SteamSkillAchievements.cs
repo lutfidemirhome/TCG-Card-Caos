@@ -19,6 +19,22 @@ public static class SteamSkillAchievements
     public static bool GameCompleted { get; private set; }
     public static event Action<int> ProgressChanged;
     public static event Action CompletionEarned;
+    public static event Action<ulong> CoopGoalsEarned;
+
+    public static ulong CrossedGoals(int joinRows, bool joinedComplete, int rows, bool complete)
+    {
+        ulong earned = 0;
+        for (int i = 0; i < Goals.Length; i++)
+            if (joinRows < Goals[i] && rows >= Goals[i]) earned |= 1UL << i;
+        if (!joinedComplete && complete) earned |= 1UL << Goals.Length;
+        return earned;
+    }
+
+    internal static void NotifyCoopGoals(ulong goals)
+    {
+        if (goals != 0 && IsAvailableForBuild && CoopSession.InShop && CoopSession.Rooms?.InRoom == true)
+            CoopGoalsEarned?.Invoke(goals);
+    }
 
     public static int RequiredRows(int index) => index == Goals.Length ? int.MaxValue : Goals[index];
     public static string ApiName(int index) => index == Goals.Length ? CompletionApiName : Names[index];
@@ -32,6 +48,7 @@ public static class SteamSkillAchievements
         ProgressChanged = null;
         GameCompleted = false;
         CompletionEarned = null;
+        CoopGoalsEarned = null;
     }
 
     public static void NotifyGameCompleted()

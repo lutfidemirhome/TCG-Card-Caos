@@ -20,9 +20,12 @@ internal sealed class CoopShopLayout
     readonly Dictionary<Guid, WorldBoosterPack> packs = new Dictionary<Guid, WorldBoosterPack>();
     readonly Dictionary<Guid, WorldCard> previews = new Dictionary<Guid, WorldCard>();
 
+    readonly Dictionary<Transform, Guid> authored = new Dictionary<Transform, Guid>();
+
     public CoopShopLayout()
     {
         using var hash = SHA256.Create();
+        foreach (var map in UnityEngine.Object.FindObjectsByType<CoopSceneIdentities>()) map.CopyTo(authored);
         var cards = UnityEngine.Object.FindObjectsByType<WorldCard>();
         var seen = new HashSet<Guid>();
         var repeated = new HashSet<Guid>();
@@ -31,7 +34,7 @@ internal sealed class CoopShopLayout
         foreach (var card in cards)
         {
             if (card.IsPackReveal) continue;
-            if (!Guid.TryParse(PersistentId.Resolve(card), out var id) || repeated.Contains(id))
+            if (!authored.TryGetValue(card.transform, out var id) && (!Guid.TryParse(PersistentId.Resolve(card), out id) || repeated.Contains(id)))
                 id = SceneKey(hash, card.transform);
             AddCard(id, card);
         }
@@ -57,7 +60,9 @@ internal sealed class CoopShopLayout
         }
     }
 
-    static Guid SceneKey(HashAlgorithm hash, Transform t)
+    Guid SceneKey(HashAlgorithm hash, Transform t) => authored.TryGetValue(t, out var id) ? id : LegacySceneKey(hash, t);
+
+    public static Guid LegacySceneKey(HashAlgorithm hash, Transform t)
     {
         Vector3 p = t.position;
         // Several copies of a shelf prefab can have identical hierarchy names.
@@ -101,6 +106,7 @@ internal sealed class CoopShopLayout
                 return position;
             }
         }
+        public WorldCard Occupant => regular ? regular.OccupiedCard : psa.OccupiedCard;
         public bool IsRegular => regular != null;
         public bool Accepts(WorldCard card) => card && (regular ? !card.UsesPsaSlab : psa.AcceptsPsaCard(card));
         public bool CanPlace(WorldCard card) => Accepts(card) && (regular ? regular.IsEmpty : psa.IsEmpty);

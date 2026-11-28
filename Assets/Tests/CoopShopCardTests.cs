@@ -1163,6 +1163,142 @@ public class CoopShopCardTests
         }
     }
 
+    [Test]
+    public void LongSessionRepairsMissingSnapshotBeforeGoingLive()
+    {
+        StartSession(Host);
+        var authority = session;
+        var commit = typeof(CoopShopCards).GetMethod("Commit", BindingFlags.NonPublic | BindingFlags.Instance, null,
+            new[] { typeof(CoopCardMessage) }, null);
+        var move = new CoopCardMessage { Action = CoopCardAction.Ground, Card = Id(first), Rotation = Quaternion.identity };
+        try
+        {
+            for (int i = 0; i < 535; i++)
+            {
+                move.Position = new Vector3(i % 3, .05f, 1f);
+                commit.Invoke(authority, new object[] { move });
+            }
+            authority.Tick();
+            StartSession(Guest, false);
+            session.Tick();
+            var sync = delivered.Last(m => m.Action == CoopCardAction.Sync);
+            delivered.Clear();
+            authority.Receive(Guest, sync);
+            authority.Tick();
+            var skip = delivered.Single(m => m.Action == CoopCardAction.SnapshotSkip);
+            session.Receive(Host, delivered.First(m => m.Action == CoopCardAction.Progress));
+            var outOfOrder = move;
+            outOfOrder.Revision = 535;
+            session.Receive(Host, outOfOrder);
+            Assert.That(session.ReadyForInteraction, Is.False);
+            sync.Request |= 2;
+            delivered.Clear();
+            authority.Receive(Guest, sync);
+            authority.Tick();
+            Assert.That(delivered.Count(m => m.Action == CoopCardAction.SnapshotSkip), Is.EqualTo(1));
+            session.Receive(Host, skip);
+            session.Receive(Host, skip);
+            sync.Revision = skip.Request;
+            authority.Receive(Guest, sync);
+            authority.Tick();
+            var current = delivered.Single(m => m.Action == CoopCardAction.Ground);
+            session.Receive(Host, current);
+            session.Receive(Host, current);
+            Assert.That(session.ReadyForInteraction, Is.True);
+            Assert.That(current.Revision, Is.EqualTo(535));
+            delivered.Clear();
+            move.Position += Vector3.right;
+            commit.Invoke(authority, new object[] { move });
+            authority.Tick();
+            var delta = delivered.Single(m => m.Action == CoopCardAction.Ground);
+            Assert.That(delta.Revision, Is.EqualTo(536));
+            session.Receive(Host, delta);
+            Assert.That(Vector3.Distance(first.transform.position, move.Position), Is.LessThan(.01f));
+        }
+        finally { authority.Dispose(); }
+    }
+
+    [Test]
+    public void CoopMilestonesOnlyIncludeThresholdsCrossedWhilePresent()
+    {
+        int ten = Enumerable.Range(0, SteamSkillAchievements.MilestoneCount).Single(i => SteamSkillAchievements.RequiredRows(i) == 10);
+        ulong finish = 1UL << SteamSkillAchievements.MilestoneCount;
+        Assert.That(SteamSkillAchievements.CrossedGoals(9, false, 11, true), Is.EqualTo((3UL << ten) | finish));
+        Assert.That(SteamSkillAchievements.CrossedGoals(10, false, 11, false), Is.EqualTo(1UL << (ten + 1)));
+        Assert.That(SteamSkillAchievements.CrossedGoals(11, true, 11, true), Is.Zero);
+    }
+
+    [TestCase(1)]
+    [TestCase(2)]
+    public void OldCheckpointFindsRenamedAndMovedShelfByBakedIdentity(int version)
+    {
+        string path = System.IO.Path.Combine(Application.temporaryCachePath, Guid.NewGuid() + ".json");
+        using var hash = System.Security.Cryptography.SHA256.Create();
+        var position = slot.transform.position;
+        // This is the exact path/position algorithm used by existing saves.
+        string pathKey = PersistentId.BuildPathFallback(slot.transform) + string.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "@{0},{1},{2}", Mathf.RoundToInt(position.x * 1000), Mathf.RoundToInt(position.y * 1000), Mathf.RoundToInt(position.z * 1000));
+        Guid legacy = new Guid(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(pathKey)).Take(16).ToArray());
+        var map = root.AddComponent<CoopSceneIdentities>();
+        typeof(CoopSceneIdentities).GetField("entries", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(map,
+            new[] { new CoopSceneIdentities.Entry { target = slot.transform, id = legacy.ToString("N") } });
+        slot.name = "Moved display";
+        slot.transform.position += Vector3.right * 3;
+        try
+        {
+            var json = "{\"version\":" + version + ",\"items\":[{\"id\":\"" + Id(first) + "\",\"slot\":\"" +
+                legacy + "\",\"rotation\":{\"w\":1}}]}";
+            System.IO.File.WriteAllText(path, json);
+            StartSession(Host);
+            Assert.That(session.UseCheckpoint(path, true), Is.True);
+            Assert.That(slot.OccupiedCard, Is.SameAs(first));
+            session.Dispose();
+            session = null;
+        }
+        finally { System.IO.File.Delete(path); System.IO.File.Delete(path + ".bak"); }
+    }
+
+    [Test]
+    public void HostReservesAllFivePackProductsAgainstConcurrentPickups()
+    {
+        var previous = MinorSkillProgress.Capture();
+        var extra = new List<WorldCard>();
+        try
+        {
+            MinorSkillProgress.Restore(null);
+            for (int i = 0; i < 12; i++)
+                extra.Add(CardFactory.CreateWorldCard(Vector3.up, Quaternion.identity, first.Definition, 0));
+            var obj = new GameObject("Capacity pack");
+            obj.transform.SetParent(root.transform, false);
+            fixturePack = obj.AddComponent<WorldBoosterPack>();
+            fixturePack.Initialize(null, preRolledContents: CardCatalog.All.Take(5).ToArray());
+            StartSession(Guest);
+            Assert.That(session.PickupPack(fixturePack), Is.True);
+            var packId = delivered.Last().Card;
+            session.Dispose();
+            StartSession(Host);
+            var method = typeof(CoopShopCards).GetMethod("BotAction", BindingFlags.Instance | BindingFlags.NonPublic);
+            bool Act(CoopCardAction action, Guid id) => (bool)method.Invoke(session, new object[] { Guest, action, id, Guid.Empty });
+            for (int i = 0; i < 6; i++) Assert.That(Act(CoopCardAction.Take, Id(extra[i])), Is.True);
+            Assert.That(Act(CoopCardAction.Take, packId), Is.True);
+            Assert.That(Act(CoopCardAction.OpenPack, packId), Is.False);
+            Assert.That(Act(CoopCardAction.Return, Id(extra[0])), Is.True);
+            Assert.That(Act(CoopCardAction.OpenPack, packId), Is.True);
+            Assert.That(Act(CoopCardAction.Take, Id(extra[6])), Is.False);
+            MinorSkillProgress.Restore(new MinorSkillSaveRecord { unlockedSkillsMask = 1 << MinorSkillProgress.CapacityPlusTwo });
+            Assert.That(Act(CoopCardAction.Take, Id(extra[6])), Is.True);
+            Assert.That(Act(CoopCardAction.Take, Id(extra[7])), Is.True);
+            Assert.That(Act(CoopCardAction.Take, Id(extra[8])), Is.False);
+        }
+        finally
+        {
+            session?.Dispose();
+            session = null;
+            foreach (var c in extra) if (c) UnityEngine.Object.DestroyImmediate(c.gameObject);
+            MinorSkillProgress.Restore(previous);
+        }
+    }
+
     [TearDown]
     public void TearDown()
     {

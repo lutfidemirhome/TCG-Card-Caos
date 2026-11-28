@@ -233,8 +233,10 @@ public sealed class CoopActorPassThroughTests
             Assert.That(NavMesh.Raycast(middle, middle + Vector3.right * 5.5f, out var boundary, filter), Is.True);
             Assert.That(boundary.position.x - Origin.x, Is.InRange(2.5f, 3.85f), "The baked wall remains impassable");
             GameSettings.SetDogVisible(false);
-            Assert.That(dog.gameObject.activeInHierarchy, Is.False);
+            Assert.That(dog.gameObject.activeInHierarchy && dogAgent.isOnNavMesh, Is.True);
+            foreach (var renderer in dog.GetComponentsInChildren<Renderer>(true)) Assert.That(renderer.forceRenderingOff, Is.True);
             GameSettings.SetDogVisible(true);
+            foreach (var renderer in dog.GetComponentsInChildren<Renderer>(true)) Assert.That(renderer.forceRenderingOff, Is.False);
             Assert.That(dog.gameObject.activeInHierarchy && dogAgent.isOnNavMesh, Is.True);
         }
         finally

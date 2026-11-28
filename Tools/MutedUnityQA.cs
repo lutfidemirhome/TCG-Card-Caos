@@ -250,6 +250,7 @@ internal static class MutedUnityQA
             marker = Path.Combine(directory, "audio-guard-" + Pid + ".ok");
             log = Path.Combine(directory, "audio-guard-" + Pid + ".log");
             File.Delete(marker); // Clear legacy, unleased proof if Windows has reused its PID.
+            Log("verified private Windows desktop: " + UnityQaDesktop.VerifyWorkerDesktop());
             if (!selfTest) ValidatePlayer(args);
             var guard = new Thread(Guard) { IsBackground = true }; guard.SetApartmentState(ApartmentState.MTA); guard.Start();
             Ready.WaitOne();

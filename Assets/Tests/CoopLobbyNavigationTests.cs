@@ -15,17 +15,19 @@ public class CoopLobbyNavigationTests
         public bool Online => true;
         public bool Busy => false;
         public bool InRoom { get; private set; }
-        public bool IsHost => false;
+        public bool IsHost { get; set; }
         public bool NeedsPassword { get; private set; }
         public bool RequiresPassword;
         public bool IsPrivate => false;
         public bool IsLocked => false;
         public string StatusKey => null;
-        public ulong LocalId => 2;
+        public ulong LocalId => IsHost ? 1UL : 2UL;
         public string DisplayName { get; set; } = "Mavi <TCG>";
         public ulong HostId => 1;
         public bool AllowJoin => true;
-        public bool CanResume => false;
+        public bool CanResume { get; set; }
+        public int NewShopRequests;
+        public ulong Removed;
         public bool CanReconnect => false;
         public string RoomCode => "00000001-12345678-00000001";
         public IReadOnlyList<ulong> Players => new ulong[] { 1, 2 };
@@ -35,7 +37,7 @@ public class CoopLobbyNavigationTests
         public int Searches;
         public bool GuestReady;
         public ulong Invited;
-        public bool Ready(ulong id) => id == HostId || GuestReady;
+        public bool Ready(ulong id) => id == HostId ? !IsHost : GuestReady;
         public void ToggleReady() { GuestReady = !GuestReady; CoopSession.Notify(); }
         public void Search()
         {
@@ -56,11 +58,11 @@ public class CoopLobbyNavigationTests
         public bool InviteFriend(ulong id) { Invited = id; return true; }
         public void Leave() { InRoom = GuestReady = NeedsPassword = false; results.Clear(); CoopSession.Notify(); }
         public void Host(bool inviteOnly, string password) => Assert.Fail();
-        public void StartShop() => Assert.Fail();
+        public void StartShop() => NewShopRequests++;
         public void SubmitPassword(string password) => Assert.Fail();
         public void Invite() => Assert.Fail();
         public void ToggleJoin() => Assert.Fail();
-        public void RemovePlayer(ulong id) => Assert.Fail();
+        public void RemovePlayer(ulong id) => Removed = id;
         public void Reconnect() => Assert.Fail();
         public void ContinueShop() => Assert.Fail();
     }
@@ -91,6 +93,42 @@ public class CoopLobbyNavigationTests
     Button ButtonWith(string text) => menu.GetComponentsInChildren<Button>()
         .Single(b => b.GetComponentInChildren<TMP_Text>()?.text == text);
     void Click(string key) => ButtonWith(Localization.Get(key)).onClick.Invoke();
+
+    [UnityTest]
+    public IEnumerator HostConfirmsReplacingShopAndRemovingUnreadyGuest()
+    {
+        room.IsHost = room.CanResume = true;
+        room.Join(12);
+        yield return null;
+        Click(LocalizationKeys.CoopStart);
+        yield return null;
+        Click("load.confirm_no");
+        yield return null;
+        Assert.That(room.NewShopRequests, Is.Zero);
+        Click(LocalizationKeys.CoopStart);
+        yield return null;
+        Click("load.confirm_yes");
+        yield return null;
+        Assert.That(room.NewShopRequests, Is.EqualTo(1));
+        Click("coop.remove");
+        yield return null;
+        Click("load.confirm_no");
+        yield return null;
+        Assert.That(room.Removed, Is.Zero);
+        Click("coop.remove");
+        yield return null;
+        room.GuestReady = true;
+        CoopSession.Notify();
+        yield return null;
+        Assert.That(room.Removed, Is.Zero);
+        room.GuestReady = false;
+        CoopSession.Notify();
+        yield return null;
+        Click("coop.remove");
+        yield return null;
+        Click("load.confirm_yes");
+        Assert.That(room.Removed, Is.EqualTo(2UL));
+    }
 
     [Test]
     public void EveryCoopTranslationHasAllShippingLanguagesAndRenderableGlyphs()

@@ -19,7 +19,8 @@ public sealed class CoopLobbyPanel : MonoBehaviour
     bool creating, previewSetup, inviteOnly, previewLocked, wasPrompt;
     string formPassword = string.Empty;
     int page;
-    bool wardrobe;
+    bool wardrobe, confirmOverwrite;
+    ulong removeTarget;
     byte draft;
     CoopAvatarPreview portraitPreview;
     TMP_Text wardrobeName;
@@ -59,7 +60,8 @@ public sealed class CoopLobbyPanel : MonoBehaviour
     void Open()
     {
         if (!CoopSession.CanEnter) return;
-        wardrobe = false;
+        wardrobe = confirmOverwrite = false;
+        removeTarget = 0;
         browsing = viewingFriends = revealCode = false;
         codeDraft = string.Empty;
         page = 0;
@@ -84,6 +86,7 @@ public sealed class CoopLobbyPanel : MonoBehaviour
 
     void Back()
     {
+        if (confirmOverwrite || removeTarget != 0) { confirmOverwrite = false; removeTarget = 0; MarkDirty(); return; }
         if (wardrobe) { wardrobe = false; MarkDirty(); return; }
         if (viewingFriends) { viewingFriends = false; page = 0; MarkDirty(); return; }
         if (preview) { preview = false; MarkDirty(); return; }
@@ -168,7 +171,8 @@ public sealed class CoopLobbyPanel : MonoBehaviour
             else DrawLobby(room);
             return;
         }
-        viewingFriends = revealCode = false;
+        viewingFriends = revealCode = confirmOverwrite = false;
+        removeTarget = 0;
         invitations.Clear();
         if (prompt || creating)
         {
@@ -232,6 +236,34 @@ public sealed class CoopLobbyPanel : MonoBehaviour
         var invites = room as ICoopRoomInvites;
         bool host = preview || room.IsHost;
         int count = preview ? 1 : room.Members.Count;
+        if (!preview && host && controls != null && (confirmOverwrite || removeTarget != 0))
+        {
+            int targetIndex = -1;
+            for (int i = 0; i < controls.Players.Count; i++)
+                if (controls.Players[i] == removeTarget) targetIndex = i;
+            if (confirmOverwrite || (targetIndex >= 0 && !controls.Ready(removeTarget)))
+            {
+                string prompt = confirmOverwrite ? T("save.overwrite_confirm") :
+                    Localization.Format("coop.remove_confirm", room.Members[targetIndex]);
+                Text(contents, prompt, new Vector2(745, 160), new Vector2(0, 65), 42);
+                Button(T("load.confirm_no"), -185, -95, 345, Back, backButton: true);
+                Button(T("load.confirm_yes"), 185, -95, 345, () =>
+                {
+                    bool overwrite = confirmOverwrite;
+                    ulong id = removeTarget;
+                    confirmOverwrite = false;
+                    removeTarget = 0;
+                    if (room.IsHost && room.InRoom)
+                    {
+                        if (overwrite) room.StartShop();
+                        else if (!controls.Ready(id)) controls.RemovePlayer(id);
+                    }
+                    MarkDirty();
+                });
+                return;
+            }
+            removeTarget = 0;
+        }
         string access = T((preview ? inviteOnly : room.IsPrivate) ? LocalizationKeys.CoopPrivate : LocalizationKeys.CoopPublic);
         if (preview ? previewLocked : room.IsLocked) access += " · " + T(LocalizationKeys.CoopLocked);
         Text(contents, access + "   " + count + " / " + CoopSession.Capacity, new Vector2(750, 53), new Vector2(0, 245), 38);
@@ -257,6 +289,15 @@ public sealed class CoopLobbyPanel : MonoBehaviour
                 image.raycastTarget = false;
             }
             var label = Text(contents, name, new Vector2(550, 44), new Vector2(22, y), 33);
+            if (!preview && host && !ready && controls != null && controls.Players[i] != controls.LocalId)
+            {
+                ulong id = controls.Players[i];
+                var remove = Button(T("coop.remove"), 300, y, 145, () => { removeTarget = id; MarkDirty(); });
+                ((RectTransform)remove.transform).sizeDelta = new Vector2(145, 42);
+                remove.GetComponentInChildren<TMP_Text>().rectTransform.sizeDelta = new Vector2(127, 38);
+                label.rectTransform.sizeDelta = new Vector2(450, 44);
+                label.rectTransform.anchoredPosition = new Vector2(-25, y);
+            }
             if (ready) label.color = new Color(.56f, .94f, .62f);
         }
         if (!preview && controls != null && (!host || controls.Ready(controls.LocalId)))
@@ -265,8 +306,15 @@ public sealed class CoopLobbyPanel : MonoBehaviour
         {
             bool canResume = !preview && controls?.CanResume == true;
             Button(T(canResume ? LocalizationKeys.CoopStart : "coop.ready"), canResume ? -196 : 0, -88, 370,
-                () => { if (preview) CoopSession.BeginShop(); else room.StartShop(); });
-            if (canResume) Button(T("coop.continue"), 196, -88, 370, controls.ContinueShop);
+                () => { if (preview) CoopSession.BeginShop(); else if (controls?.CanResume == true) { confirmOverwrite = true; MarkDirty(); } else room.StartShop(); });
+            if (canResume)
+            {
+                var date = CoopShopCards.LastSaveTime(controls.LocalId);
+                string caption = T("coop.continue");
+                if (date.HasValue) caption += "\n" + date.Value.ToString("g", System.Globalization.CultureInfo.GetCultureInfo(
+                    GameLanguages.GetCultureCode(Localization.CurrentLanguage)));
+                Button(caption, 196, -88, 370, controls.ContinueShop);
+            }
         }
         if (!preview)
             Button(T(LocalizationKeys.CoopInvite), 0, -166, 455, () =>

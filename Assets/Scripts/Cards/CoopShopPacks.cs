@@ -35,7 +35,7 @@ public sealed partial class CoopShopCards
         if (m.Action == CoopCardAction.Take)
         {
             if (packHolders.ContainsKey(m.Card) || !InReach(actor, pack.transform.position)
-                || HeldCount(actor) >= CardDimensions.MaximumUpgradedHandSize) return false;
+                || HeldCount(actor) >= CardDimensions.MaxHandSize) return false;
             m.Position = pack.transform.position;
             m.Rotation = pack.transform.rotation;
             m.Action = CoopCardAction.Held;
@@ -74,6 +74,7 @@ public sealed partial class CoopShopCards
         if (m.Action == CoopCardAction.Held)
         {
             movingPacks.Remove(m.Card);
+            RemovePackAnchor(m.Card);
             packHolders[m.Card] = m.Actor;
             if (m.Actor == local)
             {

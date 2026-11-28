@@ -6,8 +6,8 @@ Runs shop regressions in isolated, muted Windows players. Build the player with 
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('store','pressure','crash-before','crash-ack','crash-after','crash-psa')]
-    [string[]]$Cases = @('store','pressure','crash-before','crash-ack','crash-after','crash-psa')
+    [ValidateSet('store','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa')]
+    [string[]]$Cases = @('store','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa')
 )
 $ErrorActionPreference = 'Stop'
 $player = Get-Item -LiteralPath (Join-Path $env:TEMP 'TCGCoopShopQA/player/CoopShopQA.exe')
@@ -21,6 +21,7 @@ function Start-Peer($number, $scenario, $folder) {
     $arguments = @('-force-d3d11', '-screen-width', '800', '-screen-height', '450',
         '-coop-qa-case', $scenario, '-coop-qa-dir', $folder, '-coop-qa-peer', "$number",
         '-logFile', (Join-Path $folder "$scenario-$number.log"))
+    if ($scenario -eq 'full-shop') { $arguments += '-nographics' }
     & $launcher -QAPlayer $player.FullName -ProofDirectory $folder -PlayerArguments $arguments -PassThru
 }
 
@@ -61,7 +62,7 @@ foreach ($scenario in ($Cases | Select-Object -Unique)) {
             if (!$ownsSaveLock) { throw 'Another shop test is using the isolated solo save.' }
         }
         foreach ($number in $numbers) { $processes += Start-Peer $number $scenario $folder }
-        $seconds = if ($scenario -eq 'store') { 1800 } else { 240 }
+        $seconds = if ($scenario -eq 'store') { 1800 } elseif ($scenario -eq 'full-shop') { 600 } else { 240 }
         $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
         $terminated = $false
         while (@($processes | Where-Object { !$_.HasExited }).Count -gt 0) {

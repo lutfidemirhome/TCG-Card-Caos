@@ -49,7 +49,7 @@ internal sealed class SteamCoopCards : IDisposable
                 ulong sender = message.m_identityPeer.GetSteamID64();
                 if (message.m_cbSize != PacketSize || sender == local || (local != host && sender != host) || !peers.Contains(sender)) continue;
                 var packet = Marshal.PtrToStructure<Packet>(message.m_pData);
-                if (packet.Room == room && (packet.Message.Action == CoopCardAction.Motion) == (channel == MotionChannel))
+                if (packet.Room == room && IsMotion(packet.Message.Action) == (channel == MotionChannel))
                 {
                     if (sender == host) lastHostPacket = Time.realtimeSinceStartup;
                     card.Receive(sender, packet.Message);
@@ -59,12 +59,14 @@ internal sealed class SteamCoopCards : IDisposable
         }
     }
 
+    static bool IsMotion(CoopCardAction action) => action == CoopCardAction.Motion || action == CoopCardAction.DogPose;
+
     void Send(ulong target, CoopCardMessage message)
     {
         SteamNetworkingIdentity peer = default;
         peer.SetSteamID64(target);
         Marshal.StructureToPtr(new Packet { Room = room, Message = message }, outgoing, false);
-        bool motion = message.Action == CoopCardAction.Motion;
+        bool motion = IsMotion(message.Action);
         int flags = motion ? Constants.k_nSteamNetworkingSend_Unreliable : Constants.k_nSteamNetworkingSend_Reliable;
         SteamNetworkingMessages.SendMessageToUser(ref peer, outgoing, (uint)PacketSize,
             flags | Constants.k_nSteamNetworkingSend_AutoRestartBrokenSession, motion ? MotionChannel : Channel);

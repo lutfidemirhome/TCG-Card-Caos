@@ -219,7 +219,10 @@ public class MainMenuView : MonoBehaviour
             return;
         }
 
-        Application.OpenURL(url);
+        if (GameAudioSettings.SilentQa)
+            Debug.Log("[MainMenu] QA link selected: " + label);
+        else
+            Application.OpenURL(url);
     }
 
     static void OnContinueClicked() => GameSceneLoader.ContinueGame();

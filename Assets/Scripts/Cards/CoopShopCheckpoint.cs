@@ -31,6 +31,13 @@ public sealed partial class CoopShopCards
     public static string SavePath(ulong owner) => Path.Combine(Application.persistentDataPath, "coop-" + owner + ".json");
     public static bool HasSave(ulong owner) => File.Exists(SavePath(owner)) || File.Exists(SavePath(owner) + ".bak");
 
+    public static DateTime? LastSaveTime(ulong owner)
+    {
+        string path = SavePath(owner);
+        if (!File.Exists(path)) path += ".bak";
+        return File.Exists(path) ? File.GetLastWriteTime(path) : (DateTime?)null;
+    }
+
     public bool UseCheckpoint(string path, bool resume)
     {
         if (local != host || string.IsNullOrEmpty(path)) return false;

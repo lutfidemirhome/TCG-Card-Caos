@@ -57,8 +57,35 @@ public sealed class ShopDogController : MonoBehaviour
         _lie = _animation["Idle_sleep"];
         _sleep = _animation["Sleep_loop"];
         _voice = _animation["Voice"];
+        networkClips = new[] { _idle, _idle2, _walk, _run, _lie, _sleep, _voice };
         _prepared = true;
         return _idle != null && _walk != null;
+    }
+
+    AnimationState[] networkClips;
+    public bool CaptureAnimation(out byte clip, out float phase, out float speed, out WrapMode wrap)
+    {
+        clip = 0; phase = speed = 0f; wrap = WrapMode.Loop;
+        if (_playing == null || networkClips == null) return false;
+        int index = System.Array.IndexOf(networkClips, _playing);
+        if (index < 0) return false;
+        clip = (byte)index;
+        wrap = _playing.wrapMode;
+        phase = wrap == WrapMode.Loop ? Mathf.Repeat(_playing.normalizedTime, 1f) : Mathf.Clamp01(_playing.normalizedTime);
+        speed = _playing.speed;
+        return true;
+    }
+
+    public void ApplyAnimation(byte index, float phase, float speed, WrapMode wrap)
+    {
+        if (networkClips == null || index >= networkClips.Length || networkClips[index] == null) return;
+        var state = networkClips[index];
+        bool changed = _playing != state || state.wrapMode != wrap || Mathf.Sign(state.speed) != Mathf.Sign(speed);
+        if (changed) _animation.CrossFade(state.name, .18f, PlayMode.StopAll);
+        state.wrapMode = wrap;
+        state.speed = speed;
+        if (changed || Mathf.Abs(Mathf.DeltaAngle(state.normalizedTime * 360f, phase * 360f)) > 45f) state.normalizedTime = phase;
+        _playing = state;
     }
 
     public void Initialize(ShopDogArea area, NavMeshAgent agent, ShopDogGroundAlignment alignment)
@@ -88,7 +115,7 @@ public sealed class ShopDogController : MonoBehaviour
     {
         if (!_initialized || !_area || !_agent || !_animation) return;
         bool paused = !_area.IsReady || !_agent.enabled || !_agent.isOnNavMesh
-            || GamePause.IsPaused || GameSceneLoader.IsLoading || !CardInstancedRenderManager.IsGameplayReady;
+            || (GamePause.IsPaused && !CoopSession.InShop) || GameSceneLoader.IsLoading || !CardInstancedRenderManager.IsGameplayReady;
         SetPaused(paused);
         if (paused) return;
 

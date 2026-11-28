@@ -67,7 +67,7 @@ public partial class CoopShopQaPlayer
 
     void Update()
     {
-        if (net == null || mode.StartsWith("recover") || firstError != null || Time.realtimeSinceStartup < nextPoll)
+        if (net == null || !GameScenes.IsActiveGameScene() || mode.StartsWith("recover") || firstError != null || Time.realtimeSinceStartup < nextPoll)
             return;
         nextPoll = Time.realtimeSinceStartup + .025f;
         try
@@ -82,7 +82,11 @@ public partial class CoopShopQaPlayer
                     string path = Wire((int)from, peer, received[from] + 1);
                     if (!File.Exists(path))
                         break;
-                    var bytes = File.ReadAllBytes(path);
+                    byte[] bytes;
+                    try { bytes = File.ReadAllBytes(path); }
+                    catch (IOException e) when ((e.HResult & 0xffff) == 32 || (e.HResult & 0xffff) == 33)
+                    { break; } // Retry the same sequence after Windows releases the packet.
+                    Check(bytes.Length == MessageSize, "truncated QA packet " + path);
                     received[from]++;
                     var h = GCHandle.Alloc(bytes, GCHandleType.Pinned);
                     CoopCardMessage m;
@@ -121,6 +125,8 @@ public partial class CoopShopQaPlayer
                         }
                     }
 
+                    if (m.Action == CoopCardAction.SnapshotSkip) snapshotSkips++;
+                    if (m.Action == CoopCardAction.DogPose) dogSamples++;
                     net.Receive(from, m);
                 }
             }

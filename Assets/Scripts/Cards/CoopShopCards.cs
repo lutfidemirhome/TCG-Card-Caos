@@ -3,13 +3,13 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using UnityEngine;
 
-public enum CoopCardAction : byte { Sync, Take, Collect, Throw, Shelve, OpenPack, CancelPack, Return, Denied, PackClaimed, PackReleased, Held, OnShelf, Flight, Ground, Motion, Progress, TakeKey, DropKey, UseKey, KeyHeld, KeyGround, KeyUsed, AssemblePickup, SkillUpgrade, SkillUse, SkillGrant, SkillResult, SkillReply, SkillSnapshot, SkillHandGrant, SkillHandResult }
+public enum CoopCardAction : byte { Sync, Take, Collect, Throw, Shelve, OpenPack, CancelPack, Return, Denied, PackClaimed, PackReleased, Held, OnShelf, Flight, Ground, Motion, Progress, TakeKey, DropKey, UseKey, KeyHeld, KeyGround, KeyUsed, AssemblePickup, SkillUpgrade, SkillUse, SkillGrant, SkillResult, SkillReply, SkillSnapshot, SkillHandGrant, SkillHandResult, SnapshotSkip, DogPose }
 
 [StructLayout(LayoutKind.Sequential, Pack = 1)]
 public struct CoopCardMessage
 {
     public CoopCardAction Action;
-    public byte PhysicalPose;
+    public byte PhysicalPose, Snapshot;
     public Guid Card, Slot;
     public ulong Actor;
     public uint Revision, Request, SkillRun;
@@ -21,6 +21,8 @@ public sealed partial class CoopShopCards : IDisposable
 {
     static readonly Guid EntranceCard = new Guid("fdc2d8ec316e4d94bbe9b1456e942322");
     readonly ulong local, host;
+    readonly UnityEngine.SceneManagement.Scene shopScene;
+    bool closed;
     readonly IReadOnlyList<ulong> members;
     readonly Action<ulong, CoopCardMessage> send;
     readonly Func<ulong, Transform> playerBody;
@@ -34,12 +36,20 @@ public sealed partial class CoopShopCards : IDisposable
     readonly List<CoopCardMessage> retry = new List<CoopCardMessage>();
     // Reliable changes are replayable in commit order. An untouched authored card needs no packet.
     readonly List<CoopCardMessage> history = new List<CoopCardMessage>();
+    uint historyBase;
+    const int CompactAfter = 256;
+    readonly Dictionary<Guid, CoopCardMessage> heldBeforeClaim = new Dictionary<Guid, CoopCardMessage>();
     sealed class ReplayCursor
     {
         public Guid Stream;
         public uint Sent, Acknowledged;
         public float LastAdvance;
         public bool HandsReady;
+        public List<CoopCardMessage> Snapshot;
+        public uint SnapshotEnd;
+        public int SnapshotIndex;
+        public int JoinRows = -1;
+        public bool JoinedComplete;
     }
     const uint ReplayWindow = 128;
     readonly Guid stream = Guid.NewGuid();
@@ -51,7 +61,8 @@ public sealed partial class CoopShopCards : IDisposable
     bool missingChange;
     float nextRepair;
     int reservations;
-    float nextSync, nextRetry;
+    float nextSync, nextRetry, nextDogPose;
+    uint dogSequence;
     public static CoopShopCards Active { get; private set; }
 #if UNITY_EDITOR || TCG_COOP_SIMULATION
     internal CoopShopLayout BotLayout => layout;
@@ -76,6 +87,7 @@ public sealed partial class CoopShopCards : IDisposable
     public CoopShopCards(ulong local, ulong host, IReadOnlyList<ulong> members,
         Action<ulong, CoopCardMessage> send, Func<ulong, Transform> playerBody, Func<int, float> handSkillEffect = null)
     {
+        shopScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
         this.local = local;
         this.host = host;
         this.members = members;
@@ -88,6 +100,11 @@ public sealed partial class CoopShopCards : IDisposable
         SetUpEntranceCard();
         Active = this;
     }
+
+#if UNITY_EDITOR
+    public static Guid LegacyObjectId(System.Security.Cryptography.HashAlgorithm hash, Transform target) =>
+        CoopShopLayout.LegacySceneKey(hash, target);
+#endif
 
     void SetUpEntranceCard()
     {
@@ -102,6 +119,7 @@ public sealed partial class CoopShopCards : IDisposable
 
     public void Tick()
     {
+        if (closed || !shopScene.isLoaded) return;
         if (local == host)
         {
             ReleaseDepartedKeys();
@@ -122,9 +140,17 @@ public sealed partial class CoopShopCards : IDisposable
             {
                 ulong peer = members[i];
                 if (peer == local || !cursors.TryGetValue(peer, out var cursor)) continue;
-                int budget = 16;
-                while (cursor.Sent < history.Count && cursor.Sent - cursor.Acknowledged < ReplayWindow && budget-- > 0)
-                    send(peer, history[(int)cursor.Sent++]);
+                SendCatchup(peer, cursor);
+            }
+            TrimAcknowledgedHistory();
+            if (cursors.Count != 0 && Time.unscaledTime >= nextDogPose)
+            {
+                nextDogPose = Time.unscaledTime + .1f;
+                if (ShopDogArea.CaptureRoomDog(out var dog))
+                {
+                    dog.Request = ++dogSequence;
+                    foreach (var peer in cursors.Keys) send(peer, dog);
+                }
             }
         }
         else
@@ -279,17 +305,24 @@ public sealed partial class CoopShopCards : IDisposable
                 if (newStream)
                 {
                     if (cursor != null) ForgetSkillPeer(sender);
-                    cursors[sender] = new ReplayCursor { Stream = m.Card, Acknowledged = received, Sent = received, LastAdvance = now };
+                    cursor = new ReplayCursor { Stream = m.Card, Acknowledged = received, Sent = received, LastAdvance = now };
+                    if (received < historyBase || revision - received > CompactAfter) PrepareSnapshot(cursor);
+                    cursors[sender] = cursor;
                 }
                 else if (received >= cursor.Acknowledged && received <= cursor.Sent)
                 {
                     bool stalled = received == cursor.Acknowledged && now - cursor.LastAdvance >= 3f;
                     if (received > cursor.Acknowledged || stalled || (m.Request & 2u) != 0) cursor.LastAdvance = now;
                     cursor.Acknowledged = received;
-                    if (stalled || (m.Request & 2u) != 0) cursor.Sent = received;
+                    if (stalled || (m.Request & 2u) != 0)
+                    {
+                        cursor.Sent = received;
+                        cursor.SnapshotIndex = 0;
+                    }
+                    if (received >= cursor.SnapshotEnd) cursor.Snapshot = null;
                 }
                 if ((m.Request & 4u) != 0) cursors[sender].HandsReady = true;
-                if ((m.Request & 1u) != 0) send(sender, ProgressMessage());
+                if ((m.Request & 1u) != 0) SendProgress(sender, cursors[sender], ProgressMessage());
                 if (newStream || (m.Request & 1u) != 0) SendRoomSkills(sender);
             }
             else if ((m.Action >= CoopCardAction.Take && m.Action <= CoopCardAction.Return || IsKeyRequest(m.Action)
@@ -298,6 +331,22 @@ public sealed partial class CoopShopCards : IDisposable
             return;
         }
         if (sender != host) return;
+        if (m.Action == CoopCardAction.DogPose)
+        {
+            if (m.Request > dogSequence && UnitRotation(m.Rotation) && m.Position.sqrMagnitude < 100000000f)
+            {
+                dogSequence = m.Request;
+                ShopDogArea.ReceiveRoomDog(m);
+            }
+            return;
+        }
+        if (m.Action == CoopCardAction.SnapshotSkip)
+        {
+            if (m.Card != stream || m.Request <= revision) return;
+            if (m.Revision != revision) { missingChange = true; return; }
+            AdvanceRevision(m.Request);
+            return;
+        }
         if (m.Action == CoopCardAction.Progress) { ReceiveProgress(m); return; }
         if (m.Action == CoopCardAction.Denied)
         {
@@ -313,12 +362,13 @@ public sealed partial class CoopShopCards : IDisposable
         if (m.Action == CoopCardAction.Motion) { if (!SamplePack(m)) flights.Sample(m); return; }
         if (!(m.Action >= CoopCardAction.PackClaimed && m.Action <= CoopCardAction.Ground || IsKeyState(m.Action)) || m.Revision <= revision) return;
         if (m.Revision != revision + 1) { missingChange = true; return; }
-        if (Apply(m, !ReadyForInteraction))
-        {
-            revision = m.Revision;
-            if (pendingProgress.HasValue && pendingProgress.Value.Revision <= revision)
-                ReceiveProgress(pendingProgress.Value);
-        }
+        if (Apply(m, m.Snapshot != 0 || !ReadyForInteraction)) AdvanceRevision(m.Revision);
+    }
+
+    void AdvanceRevision(uint value)
+    {
+        revision = value;
+        if (pendingProgress.HasValue && pendingProgress.Value.Revision <= revision) ReceiveProgress(pendingProgress.Value);
     }
 
     static bool IsFloorPickup(CoopCardAction action) => action == CoopCardAction.Take || action == CoopCardAction.AssemblePickup;
@@ -328,6 +378,8 @@ public sealed partial class CoopShopCards : IDisposable
         int n = 0;
         foreach (var id in held) if (states[id].Actor == actor) n++;
         foreach (var owner in packHolders.Values) if (owner == actor) n++;
+        foreach (var claim in packOwners)
+            if (claim.Value == actor) n += layout.Products(claim.Key).Length - 1;
         return n;
     }
 
@@ -353,6 +405,7 @@ public sealed partial class CoopShopCards : IDisposable
     bool TryChange(ulong actor, CoopCardMessage old, CoopCardMessage m)
     {
         m.Actor = actor;
+        m.Snapshot = 0;
         if (m.Action == CoopCardAction.AssemblePickup) return TryAssemblePickup(actor, m, old);
         m.SkillRun = 0;
         if (IsKeyRequest(m.Action)) return ChangeKey(old, m);
@@ -363,7 +416,8 @@ public sealed partial class CoopShopCards : IDisposable
         {
             if (m.Action == CoopCardAction.OpenPack)
             {
-                if (!physicalPack || old.Action != CoopCardAction.Held || old.Actor != actor || packOwners.ContainsKey(m.Card)) return false;
+                if (!physicalPack || old.Action != CoopCardAction.Held || old.Actor != actor || packOwners.ContainsKey(m.Card)
+                    || HeldCount(actor) + layout.Products(m.Card).Length - 1 > CardDimensions.MaxHandSize) return false;
                 m.Action = CoopCardAction.PackClaimed;
             }
             else
@@ -386,7 +440,7 @@ public sealed partial class CoopShopCards : IDisposable
             foreach (Guid product in layout.Products(pack))
             {
                 m.Card = product;
-                m.Action = HeldCount(actor) < CardDimensions.MaximumUpgradedHandSize ? CoopCardAction.Held : CoopCardAction.Ground;
+                m.Action = CoopCardAction.Held;
                 Commit(m);
             }
             return true;
@@ -395,7 +449,7 @@ public sealed partial class CoopShopCards : IDisposable
         else if (m.Action == CoopCardAction.Take)
         {
             if (old.Action == CoopCardAction.Held || card.IsFlyingToShelf || card.IsShelfRowCompleteLocked
-                || HeldCount(actor) >= CardDimensions.MaximumUpgradedHandSize || !InReach(actor, card.transform.position)) return false;
+                || HeldCount(actor) >= CardDimensions.MaxHandSize || !InReach(actor, card.transform.position)) return false;
             m.Position = card.transform.position;
             m.Rotation = card.transform.rotation;
             m.Action = CoopCardAction.Held;
@@ -482,6 +536,9 @@ public sealed partial class CoopShopCards : IDisposable
         {
             bool requestedOpen = pending.TryGetValue(m.Card, out var opening) && opening.Action == CoopCardAction.OpenPack && opening.Request == m.Request;
             ClearPending(m.Card);
+            if (m.Action == CoopCardAction.PackClaimed && states.TryGetValue(m.Card, out var heldPack))
+                heldBeforeClaim[m.Card] = heldPack;
+            else heldBeforeClaim.Remove(m.Card);
             states[m.Card] = m;
             if (m.Action == CoopCardAction.PackReleased)
             {
@@ -519,7 +576,9 @@ public sealed partial class CoopShopCards : IDisposable
         bool packProduct = previous.Revision == 0 && layout.SourcePack(m.Card, out source);
         if (packProduct)
         {
+            heldBeforeClaim.Remove(source);
             packOwners.Remove(source);
+            states.Remove(source);
             packHolders.Remove(source);
             layout.ConsumePack(source);
             RemovePackAnchor(source);
@@ -527,8 +586,10 @@ public sealed partial class CoopShopCards : IDisposable
         int pickupSequence = LocalAssembleSequence(m);
         ClearPendingOnPlacement(m, previous);
         states[m.Card] = m;
+        CoopHeldAnchor oldHand = null;
         if (previous.Action == CoopCardAction.Held)
         {
+            if (previous.Actor != local) remoteHands.Remove(m.Card, out oldHand);
             held.Remove(m.Card);
             if (previous.Actor == local && PlayerCardHand.Instance) PlayerCardHand.Instance.RemoveFromHand(card);
         }
@@ -573,6 +634,8 @@ public sealed partial class CoopShopCards : IDisposable
                 break;
             case CoopCardAction.OnShelf:
                 var display = layout.Slots[m.Slot];
+                if (m.Snapshot != 0 && display.Occupant && display.Occupant != card)
+                    display.Remove(display.Occupant);
                 if (!restoring && m.Actor != local)
                 {
                     var body = playerBody(m.Actor);
@@ -589,10 +652,9 @@ public sealed partial class CoopShopCards : IDisposable
                 break;
         }
         // Drop/shelve reparents the card first, so destroying the old hand cannot destroy it.
-        if (previous.Action == CoopCardAction.Held && previous.Actor != local && remoteHands.TryGetValue(m.Card, out var oldHand))
+        if (oldHand)
         {
             UnityEngine.Object.Destroy(oldHand.gameObject);
-            remoteHands.Remove(m.Card);
             ArrangeRemoteHand(previous.Actor);
         }
         if (m.Action == CoopCardAction.OnShelf || previous.Action == CoopCardAction.OnShelf)
@@ -621,13 +683,17 @@ public sealed partial class CoopShopCards : IDisposable
 
     internal void CloseScene()
     {
-        FlushCheckpoint();
+        if (closed) return;
+        closed = true;
+        if (shopScene.isLoaded) FlushCheckpoint();
+        else if (pendingWrite != null) FinishPendingWrite();
         if (Active == this) Active = null;
     }
 
     public void Dispose()
     {
         CloseScene();
+        if (!shopScene.isLoaded) return;
         DisposePacks();
         foreach (var id in held)
         {

@@ -38,6 +38,50 @@ public sealed class ShopDogArea : MonoBehaviour
     Transform _visualPivot;
     Animation _dogAnimation;
     bool _started;
+    static ShopDogArea roomArea;
+    ShopDogController dogController;
+    Renderer[] dogRenderers;
+    bool haveReplica;
+    Vector3 fromPosition, toPosition;
+    Quaternion fromRotation, toRotation;
+    float receivedAt;
+    bool IsReplica => CoopSession.InShop && CoopSession.Rooms?.IsHost == false;
+    public static bool CaptureRoomDog(out CoopCardMessage m)
+    {
+        m = default;
+        var area = roomArea;
+        if (!area || !area.IsReady || area.IsReplica || !area.dogController ||
+            !area.dogController.CaptureAnimation(out var clip, out var phase, out var speed, out var wrap)) return false;
+        m = new CoopCardMessage { Action = CoopCardAction.DogPose, Position = area._dog.transform.position,
+            Rotation = area._visualPivot.rotation, PhysicalPose = clip, Velocity = new Vector3(phase, speed, (int)wrap) };
+        return true;
+    }
+
+    public static void ReceiveRoomDog(CoopCardMessage m)
+    {
+        var area = roomArea;
+        if (!area || !area.IsReplica || !area.IsReady || !area.dogController) return;
+        var dog = area._dog.transform;
+        bool snap = !area.haveReplica || (m.Position - dog.position).sqrMagnitude > 16f;
+        area.fromPosition = snap ? m.Position : dog.position;
+        area.fromRotation = snap ? m.Rotation : dog.rotation;
+        area.toPosition = m.Position;
+        area.toRotation = m.Rotation;
+        area.receivedAt = Time.unscaledTime;
+        area.dogController.ApplyAnimation(m.PhysicalPose, m.Velocity.x, m.Velocity.y, (WrapMode)(int)m.Velocity.z);
+        if (!area.haveReplica)
+        {
+            area.haveReplica = true;
+            area.ApplyDogVisibility();
+        }
+    }
+
+    void LateUpdate()
+    {
+        if (!haveReplica) return;
+        float t = (Time.unscaledTime - receivedAt) * 10f;
+        _dog.transform.SetPositionAndRotation(Vector3.Lerp(fromPosition, toPosition, t), Quaternion.Slerp(fromRotation, toRotation, t));
+    }
     bool _visitUpper, _localVisitComplete, _hasGround, _hasUpper;
     bool _selectedTransfer, _selectedUpper, _hasSelectedDestination;
     Vector3 _selectedDestination;
@@ -51,12 +95,21 @@ public sealed class ShopDogArea : MonoBehaviour
     void OnEnable()
     {
         if (!Application.isPlaying) return;
+        roomArea = this;
         GameSettings.Changed += ApplyDogVisibility;
         ApplyDogVisibility();
     }
 
     void ApplyDogVisibility()
     {
+        if (CoopSession.InShop)
+        {
+            EnsureNavigation();
+            if (dogRenderers != null)
+                foreach (var renderer in dogRenderers)
+                    renderer.forceRenderingOff = !GameSettings.Current.showDog || (IsReplica && !haveReplica);
+            return;
+        }
         if (!GameSettings.Current.showDog)
         {
             if (_dog) _dog.SetActive(false);
@@ -85,6 +138,15 @@ public sealed class ShopDogArea : MonoBehaviour
         // Prepare the imported bone hierarchy while the scene is still loading,
         // so revealing the dog later does not instantiate hundreds of transforms.
         if (!PrepareVisual()) yield break;
+        dogRenderers = _dog.GetComponentsInChildren<Renderer>(true);
+        dogController = _dog.GetComponent<ShopDogController>();
+        if (IsReplica)
+        {
+            IsReady = true;
+            _dog.SetActive(true);
+            foreach (var renderer in dogRenderers) renderer.forceRenderingOff = true;
+            yield break;
+        }
 
         // Scene bootstrap and restored card transforms must finish first. Navigation
         // is optional scenery and must never hold up the game's loading screen.
@@ -213,7 +275,7 @@ public sealed class ShopDogArea : MonoBehaviour
         // the ambient dog and player can pass through each other without pushing or blocking.
         controller.Initialize(this, agent, alignment);
         // The setting can change while the asynchronous navigation build is finishing.
-        _dog.SetActive(GameSettings.Current.showDog);
+        ApplyDogVisibility();
         _routine = null;
     }
 
@@ -423,6 +485,9 @@ public sealed class ShopDogArea : MonoBehaviour
 
     void OnDisable()
     {
+        if (roomArea == this) roomArea = null;
+        haveReplica = false;
+        dogRenderers = null;
         GameSettings.Changed -= ApplyDogVisibility;
         if (_routine != null) StopCoroutine(_routine);
         _routine = null;

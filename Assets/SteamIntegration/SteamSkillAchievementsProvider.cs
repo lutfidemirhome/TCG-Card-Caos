@@ -23,12 +23,24 @@ public sealed class SteamSkillAchievementsProvider : MonoBehaviour
     Callback<UserAchievementStored_t> achievementStored;
     SteamCoopRooms coopRooms;
     bool initialized, waitingForStore, warningShown, preferencesDirty;
-    float nextAttempt, nextStoreAllowed, storeStarted, nextPreferencesFlush, nextPumpAllowed;
+    float nextAttempt, nextStoreAllowed, storeStarted, nextPreferencesFlush, nextNetworkWarning;
     int highestRows;
-    bool gameCompleted;
+    bool gameCompleted, journalLoaded;
     ulong steamUser;
     string progressKey;
-    string completionKey;
+    string completionKey, coopKey;
+    ulong coopGoals;
+    void OnCoopGoals(ulong goals)
+    {
+        try
+        {
+            if (!AccountMatches()) return;
+            coopGoals |= goals;
+            RememberProgress();
+            nextAttempt = Mathf.Max(Time.realtimeSinceStartup + 2f, nextStoreAllowed);
+        }
+        catch (Exception e) { WarnOnce("Steam co-op achievements will retry: " + e.Message); }
+    }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     static void ResetSession() => instance = null;
@@ -37,7 +49,7 @@ public sealed class SteamSkillAchievementsProvider : MonoBehaviour
     static void Bootstrap()
     {
         // Unity preview never changes a developer's real Steam account.
-        if (Application.isEditor || !SteamSkillAchievements.IsAvailableForBuild || instance) return;
+        if (Application.isEditor || GameAudioSettings.SilentQa || !SteamSkillAchievements.IsAvailableForBuild || instance) return;
         var owner = new GameObject("Steam Skill Achievements");
         DontDestroyOnLoad(owner);
         instance = owner.AddComponent<SteamSkillAchievementsProvider>();
@@ -45,7 +57,7 @@ public sealed class SteamSkillAchievementsProvider : MonoBehaviour
 
     void Awake()
     {
-        if (Application.isEditor || !SteamSkillAchievements.IsAvailableForBuild)
+        if (Application.isEditor || GameAudioSettings.SilentQa || !SteamSkillAchievements.IsAvailableForBuild)
         {
             enabled = false;
             return;
@@ -53,6 +65,7 @@ public sealed class SteamSkillAchievementsProvider : MonoBehaviour
         highestRows = SteamSkillAchievements.HighestCompletedRows;
         gameCompleted = SteamSkillAchievements.GameCompleted;
         SteamSkillAchievements.ProgressChanged += OnProgress;
+        SteamSkillAchievements.CoopGoalsEarned += OnCoopGoals;
         SteamSkillAchievements.CompletionEarned += OnCompletion;
     }
 
@@ -93,7 +106,11 @@ public sealed class SteamSkillAchievementsProvider : MonoBehaviour
     void Update()
     {
         float now = Time.realtimeSinceStartup;
-        if (now < nextPumpAllowed) return;
+        if (initialized)
+        {
+            try { SteamAPI.RunCallbacks(); } catch (Exception e) { WarnNetwork(now, e); }
+            try { coopRooms?.Tick(); } catch (Exception e) { WarnNetwork(now, e); }
+        }
         try
         {
             if (!initialized)
@@ -104,10 +121,11 @@ public sealed class SteamSkillAchievementsProvider : MonoBehaviour
                 return;
             }
 
-            // Required Steam callback pump; no scene scans, reflection or achievement loops per frame.
-            SteamAPI.RunCallbacks();
-            coopRooms?.Tick();
-            if (preferencesDirty && now >= nextPreferencesFlush) FlushPreferences();
+            if (preferencesDirty && now >= nextPreferencesFlush)
+            {
+                nextPreferencesFlush = now + FailureRetrySeconds;
+                FlushPreferences();
+            }
             if (waitingForStore)
             {
                 if (now - storeStarted < CallbackTimeout) return;
@@ -117,25 +135,24 @@ public sealed class SteamSkillAchievementsProvider : MonoBehaviour
             }
             if (now < nextAttempt) return;
             nextAttempt = now + FailureRetrySeconds;
+            PrepareAchievements();
             SyncAchievements();
         }
         catch (Exception exception)
         {
             // Steam availability must never interrupt card placement, saving, or loading.
             nextAttempt = nextStoreAllowed = now + FailureRetrySeconds;
-            nextPumpAllowed = now + InitializeRetrySeconds;
+
             waitingForStore = false;
-            if (initialized && (statsStored == null || achievementStored == null))
-            {
-                statsStored?.Dispose();
-                achievementStored?.Dispose();
-                statsStored = null;
-                achievementStored = null;
-                initialized = false;
-                try { SteamAPI.Shutdown(); } catch (Exception) { }
-            }
             WarnOnce("Steam achievement sync will retry: " + exception.Message);
         }
+    }
+
+    void WarnNetwork(float now, Exception error)
+    {
+        if (now < nextNetworkWarning) return;
+        nextNetworkWarning = now + 5f;
+        Debug.LogWarning("[Steam Co-op] " + error.Message);
     }
 
     void TryInitialize()
@@ -144,38 +161,53 @@ public sealed class SteamSkillAchievementsProvider : MonoBehaviour
         {
             return; // Steam may start later; continue the game without it.
         }
-        initialized = true;
-        if (SteamUtils.GetAppID().m_AppId != SteamFullGameStore.FullGameAppId)
+        try
         {
-            WarnOnce("Steam achievements are disabled: the running App ID is not the full game's App ID.");
-            SteamAPI.Shutdown();
-            initialized = false;
-            enabled = false;
-            return;
-        }
-        steamUser = SteamUser.GetSteamID().m_SteamID;
-        if (steamUser == 0)
-        {
-            SteamAPI.Shutdown();
-            initialized = false;
-            return;
-        }
+            if (SteamUtils.GetAppID().m_AppId != SteamFullGameStore.FullGameAppId)
+            {
+                WarnOnce("Steam achievements are disabled: the running App ID is not the full game's App ID.");
+                SteamAPI.Shutdown();
+                initialized = false;
+                enabled = false;
+                return;
+            }
+            steamUser = SteamUser.GetSteamID().m_SteamID;
+            if (steamUser == 0)
+            {
+                SteamAPI.Shutdown();
+                initialized = false;
+                return;
+            }
 
+            coopRooms = new SteamCoopRooms(new CSteamID(steamUser));
+            CoopSession.SetRooms(coopRooms);
+            initialized = true;
+            nextAttempt = Time.realtimeSinceStartup;
+        }
+        catch
+        {
+            if (coopRooms != null) { coopRooms.Dispose(); coopRooms = null; CoopSession.SetRooms(null); }
+            SteamAPI.Shutdown();
+            throw;
+        }
+    }
+
+    void PrepareAchievements()
+    {
+        statsStored ??= Callback<UserStatsStored_t>.Create(OnStatsStored);
+        achievementStored ??= Callback<UserAchievementStored_t>.Create(OnAchievementStored);
+        if (journalLoaded) { RememberProgress(); return; }
         // This is an earned-progress journal, NOT a claim that Steam has stored anything.
         // Keeping it per account prevents another Steam user's pending unlocks leaking across accounts.
         progressKey = "SteamSkillRows." + SteamFullGameStore.FullGameAppId + "." + steamUser;
         completionKey = "SteamShopComplete." + SteamFullGameStore.FullGameAppId + "." + steamUser;
+        coopKey = "SteamCoopGoals." + SteamFullGameStore.FullGameAppId + "." + steamUser;
+        if (ulong.TryParse(PlayerPrefs.GetString(coopKey, "0"), out var saved)) coopGoals |= saved;
         gameCompleted |= PlayerPrefs.GetInt(completionKey, 0) != 0;
         highestRows = Mathf.Clamp(Mathf.Max(highestRows, PlayerPrefs.GetInt(progressKey, 0)),
             0, SteamSkillAchievements.RequiredRows(SteamSkillAchievements.MilestoneCount - 1));
+        journalLoaded = true;
         RememberProgress();
-        statsStored = Callback<UserStatsStored_t>.Create(OnStatsStored);
-        achievementStored = Callback<UserAchievementStored_t>.Create(OnAchievementStored);
-        coopRooms = new SteamCoopRooms(new CSteamID(steamUser));
-        CoopSession.SetRooms(coopRooms);
-        // Steamworks.NET 2025.164.1 uses the stats preloaded by Steam at launch;
-        // its SDK no longer exposes the obsolete RequestCurrentStats method.
-        nextAttempt = Time.realtimeSinceStartup + 2f;
     }
 
     void SyncAchievements()
@@ -185,7 +217,7 @@ public sealed class SteamSkillAchievementsProvider : MonoBehaviour
         bool haveChanges = false;
         for (int i = 0; i < SteamSkillAchievements.Count; i++)
         {
-            if (!SteamSkillAchievements.IsEarned(i, highestRows, gameCompleted) || confirmed[i]) continue;
+            if (confirmed[i] || ((coopGoals & (1UL << i)) == 0 && !SteamSkillAchievements.IsEarned(i, highestRows, gameCompleted))) continue;
             string id = SteamSkillAchievements.ApiName(i);
             if (!SteamUserStats.GetAchievement(id, out bool achieved))
             {
@@ -246,10 +278,13 @@ public sealed class SteamSkillAchievementsProvider : MonoBehaviour
 
     void RememberProgress()
     {
-        if (string.IsNullOrEmpty(progressKey)) return;
+        if (!journalLoaded) return;
         bool rowsChanged = PlayerPrefs.GetInt(progressKey, 0) < highestRows;
         bool completionChanged = gameCompleted && PlayerPrefs.GetInt(completionKey, 0) == 0;
-        if (!rowsChanged && !completionChanged) return;
+        string bits = coopGoals.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        bool coopChanged = PlayerPrefs.GetString(coopKey, "0") != bits;
+        if (!rowsChanged && !completionChanged && !coopChanged) return;
+        if (coopChanged) PlayerPrefs.SetString(coopKey, bits);
         if (rowsChanged) PlayerPrefs.SetInt(progressKey, highestRows);
         if (completionChanged) PlayerPrefs.SetInt(completionKey, 1);
         preferencesDirty = true;
@@ -269,6 +304,7 @@ public sealed class SteamSkillAchievementsProvider : MonoBehaviour
     void OnDestroy()
     {
         SteamSkillAchievements.ProgressChanged -= OnProgress;
+        SteamSkillAchievements.CoopGoalsEarned -= OnCoopGoals;
         SteamSkillAchievements.CompletionEarned -= OnCompletion;
         FlushPreferences();
         coopRooms?.Dispose();
