@@ -117,6 +117,8 @@ public sealed class PersistentId : MonoBehaviour
         string sceneName = transform.gameObject.scene.IsValid()
             ? transform.gameObject.scene.name
             : "runtime";
+        // Existing co-op checkpoints used the original shop name in fallback object IDs.
+        if (sceneName == GameScenes.CoopShop) sceneName = GameScenes.Game;
 
         System.Text.StringBuilder builder = new System.Text.StringBuilder(96);
         builder.Append("path:").Append(sceneName);

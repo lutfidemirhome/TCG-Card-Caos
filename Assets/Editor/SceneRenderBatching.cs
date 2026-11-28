@@ -18,8 +18,8 @@ public static class SceneRenderBatching
     {
         if (EditorApplication.isPlayingOrWillChangePlaymode) return;
         var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
-        if (scene.path != "Assets/Scenes/MainScene.unity")
-            throw new System.InvalidOperationException("Open MainScene first.");
+        if (!GameScenes.IsGameScene(scene))
+            throw new System.InvalidOperationException("Open the shop scene to optimize first.");
         int changed = 0;
         foreach (var renderer in Object.FindObjectsByType<MeshRenderer>())
         {

@@ -63,14 +63,16 @@ public static class MainMenuSceneSetup
             return;
         }
 
-        var scenes = new[]
+        var scenes = new System.Collections.Generic.List<EditorBuildSettingsScene>(EditorBuildSettings.scenes);
+        foreach (var path in new[] { "Assets/Scenes/BootScene.unity", MenuScenePath, GameScenePath, "Assets/Scenes/CoopShop.unity" })
         {
-            new EditorBuildSettingsScene(MenuScenePath, true),
-            new EditorBuildSettingsScene(GameScenePath, true)
-        };
-
-        EditorBuildSettings.scenes = scenes;
-        Debug.Log("Build settings updated: MenuScene first, then MainScene.");
+            if (!System.IO.File.Exists(path)) continue;
+            int index = scenes.FindIndex(s => s.path == path);
+            if (index >= 0) scenes[index].enabled = true;
+            else if (path.EndsWith("/BootScene.unity")) scenes.Insert(0, new EditorBuildSettingsScene(path, true));
+            else scenes.Add(new EditorBuildSettingsScene(path, true));
+        }
+        EditorBuildSettings.scenes = scenes.ToArray();
     }
 
     static void EnsureFolder(string path)

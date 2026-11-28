@@ -9,8 +9,6 @@ using UnityEngine.SceneManagement;
 /// </summary>
 public static class ExteriorColliderCleanup
 {
-    const string MainSceneName = "MainScene";
-
     static readonly string[] ProtectedRootNames =
     {
         "Room",
@@ -48,7 +46,7 @@ public static class ExteriorColliderCleanup
     static void AfterSceneLoad()
     {
         Scene scene = SceneManager.GetActiveScene();
-        if (!scene.IsValid() || scene.name != MainSceneName)
+        if (!GameScenes.IsGameScene(scene))
             return;
 
         ApplyRuntime();

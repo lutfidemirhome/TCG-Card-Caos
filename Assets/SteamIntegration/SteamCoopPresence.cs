@@ -18,10 +18,11 @@ internal sealed class SteamCoopPresence : IDisposable
         public ulong Room, Actor;
         public uint Sequence;
         public byte Appearance;
+        public CoopWardrobe Wardrobe;
         public float X, Y, Z, Yaw;
 
         public bool Valid => Mathf.Abs(X) < 10000 && Mathf.Abs(Y) < 10000 && Mathf.Abs(Z) < 10000 &&
-            Yaw >= 0 && Yaw <= 360 && CoopAppearance.Valid(Appearance);
+            Yaw >= 0 && Yaw <= 360 && CoopAppearance.Valid(Appearance) && Wardrobe.Valid;
     }
 
     sealed class Remote
@@ -125,7 +126,7 @@ internal sealed class SteamCoopPresence : IDisposable
         {
             nextSend = now + SendInterval;
             Vector3 p = player.transform.position;
-            var pose = new Pose { Room = room, Actor = local, Sequence = ++sequence, Appearance = CoopAppearance.Selected, X = p.x, Y = p.y, Z = p.z, Yaw = player.transform.eulerAngles.y };
+            var pose = new Pose { Room = room, Actor = local, Sequence = ++sequence, Appearance = CoopAppearance.Selected, Wardrobe = CoopAppearance.Wardrobe, X = p.x, Y = p.y, Z = p.z, Yaw = player.transform.eulerAngles.y };
             if (local == host) Broadcast(pose);
             else Send(host, pose);
         }
@@ -153,10 +154,10 @@ internal sealed class SteamCoopPresence : IDisposable
                 }
                 else if (unchecked((int)(pose.Sequence - avatar.Target.Sequence)) <= 0) continue;
                 avatar.Receive(pose, now, first);
-                if (avatar.View.Appearance != pose.Appearance)
+                if (avatar.View.Appearance != pose.Appearance || !avatar.View.Wardrobe.Equals(pose.Wardrobe))
                 {
                     var controller = player.GetComponent<CharacterController>();
-                    avatar.View.Configure(pose.Appearance, controller.center.y - controller.height * .5f);
+                    avatar.View.Configure(pose.Appearance, controller.center.y - controller.height * .5f, wardrobe: pose.Wardrobe);
                     Tint(pose.Actor, avatar);
                 }
                 if (local == host) Broadcast(pose);

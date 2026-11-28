@@ -156,13 +156,13 @@ public sealed class PackAssignmentWindow : EditorWindow
                         if (discard) DeleteDraft();
                         else RestoreDraft();
                     }
-                    else notice = "Önce kaydedilmiş MainScene'i aktif sahne olarak aç. Taslak seçimler korunuyor.";
+                    else notice = "Önce düzenleyeceğin mağaza sahnesini aç. Taslak seçimler korunuyor.";
                 }
             }
         }
         if (layout == null || drafts.Count == 0)
         {
-            EditorGUILayout.HelpBox("MainScene'i aç, sonra Sahneden yeniden oku düğmesine bas.", MessageType.Info);
+            EditorGUILayout.HelpBox("Mağaza sahnesini aç, sonra Sahneden yeniden oku düğmesine bas.", MessageType.Info);
             return;
         }
         EditorGUILayout.HelpBox("Her pakete sırayla 5 kart seç. Kartlar her oyuncuda bu sırayla çıkar. Taslak bu bilgisayarda otomatik saklanır; Uygula düğmesi paketleri ve yerdeki kartları birlikte günceller.", MessageType.Info);

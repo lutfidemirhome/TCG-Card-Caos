@@ -67,6 +67,28 @@ public class CoopLobbyNavigationTests
         public void ContinueShop() => Assert.Fail();
     }
 
+    sealed class StoredAppearance : System.IDisposable
+    {
+        const string Selected = "coop.appearance.v1", Legacy = "coop.wardrobe.v1", Profiles = "coop.characters.v2";
+        readonly int originalSelected = PlayerPrefs.GetInt(Selected,-1);
+        readonly string originalLegacy = ReadString(Legacy), originalProfiles = ReadString(Profiles);
+        static string ReadString(string key) => PlayerPrefs.HasKey(key) ? PlayerPrefs.GetString(key) : null;
+        static void RestoreString(string key, string value)
+        {
+            if (value == null) PlayerPrefs.DeleteKey(key);
+            else PlayerPrefs.SetString(key,value);
+        }
+        public void Dispose()
+        {
+            if (originalSelected < 0) PlayerPrefs.DeleteKey(Selected);
+            else PlayerPrefs.SetInt(Selected,originalSelected);
+            RestoreString(Legacy,originalLegacy);
+            RestoreString(Profiles,originalProfiles);
+            PlayerPrefs.Save();
+            CoopAppearance.Load();
+        }
+    }
+
     GuestRoom room;
     MainMenuView menu;
     Scene previousScene;
@@ -149,8 +171,7 @@ public class CoopLobbyNavigationTests
                 string context = row.key + " / " + (GameLanguage)i;
                 Assert.That(string.IsNullOrWhiteSpace(row.values[i]), Is.False, context);
                 string text = table.Get(row.key, (GameLanguage)i);
-                if (row.key == LocalizationKeys.CoopBotNumber || row.key == LocalizationKeys.CoopCharacterNumber ||
-                    row.key == LocalizationKeys.CoopOutfitNumber)
+                if (row.key == LocalizationKeys.CoopBotNumber || row.key == LocalizationKeys.CoopCharacterNumber)
                     Assert.That(string.Format(text, 3), Does.Contain("3"), context);
                 foreach (char glyph in text)
                     if (!char.IsWhiteSpace(glyph) && checkedGlyphs.Add(glyph))
@@ -213,12 +234,8 @@ public class CoopLobbyNavigationTests
             Click("coop.character");
             yield return null;
             var preview = menu.GetComponentInChildren<CoopAvatarPreview>();
-            var arrows = menu.GetComponentsInChildren<Button>()
-                .Where(b => b.GetComponentInChildren<TMP_Text>()?.text == "›")
-                .OrderByDescending(b => ((RectTransform)b.transform).anchoredPosition.y).ToArray();
-            foreach (var arrow in arrows) arrow.onClick.Invoke();
+            ButtonWith("›").onClick.Invoke();
             int character = (CoopAppearance.Character(CoopAppearance.Selected) + 1) % CoopAppearance.Characters + 1;
-            int outfit = (CoopAppearance.Outfit(CoopAppearance.Selected) + 1) % CoopAppearance.Outfits + 1;
             for (int i = 0; i < GameLanguages.Count; i++)
             {
                 Localization.SetLanguagePreview((GameLanguage)i);
@@ -227,10 +244,11 @@ public class CoopLobbyNavigationTests
                 Assert.That(ButtonWith(Localization.Get(LocalizationKeys.CoopTitle)), Is.Not.Null);
                 var labels = menu.GetComponentInChildren<CoopLobbyPanel>().transform.Find("Co-op").GetComponentsInChildren<TMP_Text>();
                 var captions = labels.Select(label => label.text).ToArray();
-                foreach (string key in new[] { "coop.character", "coop.members", "coop.rotate", "coop.apply_look", LocalizationKeys.CoopBack })
+                foreach (string key in new[] { "coop.character", "wardrobe.customize", "coop.members", "coop.rotate", "coop.apply_look", LocalizationKeys.CoopBack })
                     Assert.That(captions, Does.Contain(Localization.Get(key)), key + " / " + (GameLanguage)i);
                 Assert.That(captions, Does.Contain(Localization.Format(LocalizationKeys.CoopCharacterNumber, character)));
-                Assert.That(captions, Does.Contain(Localization.Format(LocalizationKeys.CoopOutfitNumber, outfit)));
+                Assert.That(captions.Count(text => text == "‹"), Is.EqualTo(1));
+                Assert.That(captions.Count(text => text == "›"), Is.EqualTo(1));
                 Assert.That(captions, Does.Contain(room.DisplayName));
                 Assert.That(captions, Does.Contain(room.Members[0]));
                 foreach (var label in labels)
@@ -260,56 +278,244 @@ public class CoopLobbyNavigationTests
     }
 
     [UnityTest]
-    public IEnumerator WardrobeSavesOnlyOnConfirmAndReopensFromLobby()
+    public IEnumerator WardrobeCameraFollowsTheLastSelectionAndKeepsTheDragAngle()
     {
-        byte original = CoopAppearance.Selected;
-        const string preference = "coop.appearance.v1";
-        bool hadPreference = PlayerPrefs.HasKey(preference);
+        Click("coop.character");
+        yield return null;
+        var preview = menu.GetComponentInChildren<CoopAvatarPreview>();
+        var portrait = GameObject.Find("Portrait camera").GetComponent<Camera>();
+        var rig = GameObject.Find("Wardrobe studio").GetComponentInChildren<Animator>();
+        float fullSize = portrait.orthographicSize;
+        float overviewHeight = portrait.transform.position.y;
+        float oldTimeScale = Time.timeScale;
+        void Press(string name) => menu.GetComponentsInChildren<Button>().Single(b => b.name == name).onClick.Invoke();
+        var settle = new WaitForSecondsRealtime(.4f);
+        try
+        {
+            Time.timeScale = 0f;
+            Click("wardrobe.customize");
+            Press("Next Hair");
+            Press("Next Eyes");
+            Assert.That(portrait.orthographicSize, Is.EqualTo(fullSize), "The first frame should not snap.");
+            yield return settle;
+            float eyesSize = portrait.orthographicSize;
+            Assert.That(eyesSize, Is.LessThan(fullSize * .35f));
+            Assert.That(portrait.transform.position.y, Is.GreaterThan(overviewHeight));
+            var drag = new UnityEngine.EventSystems.PointerEventData(UnityEngine.EventSystems.EventSystem.current)
+                { delta = Vector2.right * 95f, button = UnityEngine.EventSystems.PointerEventData.InputButton.Left };
+            var initialRotation = portrait.transform.rotation;
+            preview.OnBeginDrag(drag);
+            preview.OnDrag(drag);
+            preview.OnEndDrag(drag);
+            var rotated = portrait.transform.rotation;
+            Assert.That(Quaternion.Angle(initialRotation, rotated), Is.GreaterThan(8f));
+            Vector3 head = portrait.WorldToViewportPoint(rig.GetBoneTransform(HumanBodyBones.Head).position);
+            Assert.That(head.x, Is.InRange(.15f,.85f));
+            Assert.That(head.y, Is.InRange(.05f,.85f));
+            CoopSession.Notify();
+            yield return null;
+            Assert.That(portrait.orthographicSize, Is.EqualTo(eyesSize).Within(.001f));
+            Click("wardrobe.clothes");
+            Press("Next Top");
+            Click("wardrobe.outfits");
+            Press("Next Shoes");
+            yield return settle;
+            Assert.That(portrait.transform.position.y, Is.LessThan(overviewHeight - .3f));
+            foreach (var foot in new[] { HumanBodyBones.LeftFoot, HumanBodyBones.RightFoot })
+            {
+                var point = portrait.WorldToViewportPoint(rig.GetBoneTransform(foot).position);
+                Assert.That(point.x, Is.InRange(.05f,.95f));
+                Assert.That(point.y, Is.InRange(.05f,.95f));
+            }
+            Assert.That(Quaternion.Angle(rotated, portrait.transform.rotation), Is.LessThan(.01f));
+            Click(LocalizationKeys.CoopBack);
+            yield return settle;
+            Assert.That(portrait.orthographicSize, Is.EqualTo(fullSize).Within(.001f));
+            Assert.That(portrait.transform.position.y, Is.EqualTo(overviewHeight).Within(.001f));
+        }
+        finally { Time.timeScale = oldTimeScale; }
+    }
+
+    [UnityTest]
+    public IEnumerator ClothingDetailsPreviewCancelSaveAndTranslateOnEveryPage()
+    {
+        var original = CoopAppearance.Wardrobe;
+        using var stored = new StoredAppearance();
+        var language = Localization.CurrentLanguage;
         try
         {
             Click("coop.character");
             yield return null;
-            var name = menu.GetComponentsInChildren<TMP_Text>().Single(t => t.text == room.DisplayName);
-            Assert.That(name.richText, Is.False);
-            room.DisplayName = "Mavi 星";
-            CoopSession.Notify();
-            yield return null;
-            Assert.That(name.text, Is.EqualTo(room.DisplayName));
-            var next = menu.GetComponentsInChildren<Button>()
-                .Where(b => b.GetComponentInChildren<TMP_Text>()?.text == "›")
-                .OrderByDescending(b => ((RectTransform)b.transform).anchoredPosition.y).ToArray();
-            next[0].onClick.Invoke();
+            Click("wardrobe.customize");
+            var root = menu.GetComponentsInChildren<RectTransform>().Single(r => r.name == "Clothing options");
+            var preview = menu.GetComponentInChildren<CoopAvatarPreview>();
+            Button Next(Transform parent) => parent.GetComponentsInChildren<Button>()
+                .First(b => b.GetComponentInChildren<TMP_Text>().text == "›");
+            Next(root.Find("Option 1")).onClick.Invoke();
+            var expected = original.With(CoopStyleSlot.Skin,(original.Get(CoopStyleSlot.Skin)+1)%9);
+            Assert.That(Object.FindAnyObjectByType<CoopAvatarView>().Wardrobe, Is.EqualTo(expected));
+            var order = new[] { ("wardrobe.accessories", "Hat", 6), ("wardrobe.clothes", "Top", 4),
+                ("wardrobe.body", "Face", 5), ("wardrobe.outfits", "Suit", 4) };
+            foreach (var (category, firstSlot, count) in order)
+            {
+                Click(category);
+                Assert.That(root.Find("Option 0").GetComponentsInChildren<Button>().Any(b => b.name == "Next " + firstSlot));
+                Assert.That(root.GetComponentsInChildren<RectTransform>().Count(t => t.name.StartsWith("Option ")), Is.EqualTo(count));
+                Assert.That(root.Find("Option 1/Color"), Is.Null);
+                Assert.That(Object.FindAnyObjectByType<CoopAvatarView>().Wardrobe, Is.EqualTo(expected));
+                for (int i = 0; i < GameLanguages.Count; i++)
+                {
+                    Localization.SetLanguagePreview((GameLanguage)i);
+                    yield return null;
+                    Assert.That(menu.GetComponentInChildren<CoopAvatarPreview>(), Is.SameAs(preview));
+                    foreach (var (key, _, _) in order)
+                    {
+                        var tab = ButtonWith(Localization.Get(key));
+                        Assert.That(tab.transform.Find("Icon").GetComponent<Image>().sprite, Is.Not.Null);
+                        Assert.That(tab.image.overrideSprite == tab.image.sprite, Is.EqualTo(key == category));
+                    }
+                    foreach (var label in root.GetComponentsInChildren<TMP_Text>())
+                    {
+                        Assert.That(label.font, Is.SameAs(UiMenuFont.Font));
+                        label.ForceMeshUpdate();
+                        Assert.That(label.isTextTruncated, Is.False, i+" / "+label.text);
+                        Assert.That(label.text, Does.Not.StartWith("wardrobe."));
+                    }
+                }
+            }
+            Click(LocalizationKeys.CoopBack);
             Click(LocalizationKeys.CoopBack);
             yield return null;
-            Assert.That(CoopAppearance.Selected, Is.EqualTo(original));
-
+            Assert.That(CoopAppearance.Wardrobe, Is.EqualTo(original));
             Click("coop.character");
             yield return null;
-            next = menu.GetComponentsInChildren<Button>()
-                .Where(b => b.GetComponentInChildren<TMP_Text>()?.text == "›").ToArray();
-            foreach (var button in next) button.onClick.Invoke();
-            byte expected = CoopAppearance.Encode((CoopAppearance.Character(original) + 1) % CoopAppearance.Characters,
-                (CoopAppearance.Outfit(original) + 1) % CoopAppearance.Outfits);
+            Click("wardrobe.customize");
+            root = menu.GetComponentsInChildren<RectTransform>().Single(r => r.name == "Clothing options");
+            Next(root.Find("Option 1")).onClick.Invoke();
             Click("coop.apply_look");
             yield return null;
-            Assert.That(PlayerPrefs.GetInt(preference), Is.EqualTo(expected));
-            Click("coop.browse");
-            yield return null;
-            ButtonWith("Public shop   1 / 4").onClick.Invoke();
-            yield return null;
+            Assert.That(CoopAppearance.Wardrobe, Is.EqualTo(expected));
+            CoopAppearance.Load();
+            Assert.That(CoopAppearance.Wardrobe, Is.EqualTo(expected));
             Click("coop.character");
             yield return null;
-            Assert.That(Object.FindAnyObjectByType<CoopAvatarView>().Appearance, Is.EqualTo(expected));
-            Assert.That(menu.GetComponentsInChildren<TMP_Text>().Any(t => t.text == room.Members[0]), Is.True);
-            Click(LocalizationKeys.CoopBack);
-            yield return null;
-            Assert.That(room.InRoom, Is.True);
+            Assert.That(Object.FindAnyObjectByType<CoopAvatarView>().Wardrobe, Is.EqualTo(expected));
         }
         finally
         {
-            CoopAppearance.Save(original);
-            if (!hadPreference) { PlayerPrefs.DeleteKey(preference); PlayerPrefs.Save(); }
+            Localization.SetLanguagePreview(language);
         }
+    }
+
+    [UnityTest]
+    public IEnumerator CharacterArrowsKeepSeparateDraftsAndMigrateOnlyTheActiveLegacyLook()
+    {
+        using var stored = new StoredAppearance();
+        var old = new CoopWardrobe().With(CoopStyleSlot.Hair, 21).With(CoopStyleSlot.Skin, 6);
+        PlayerPrefs.DeleteKey("coop.characters.v2");
+        PlayerPrefs.SetInt("coop.appearance.v1", CoopAppearance.Encode(0, 1));
+        PlayerPrefs.SetString("coop.wardrobe.v1", old.Serialize());
+        CoopAppearance.Load();
+        for (int i = 1; i < CoopAppearance.Characters; i++)
+        {
+            Assert.That(CoopAppearance.SavedWardrobe(i).Empty, Is.True);
+            Assert.That(CoopAppearance.SavedAppearance(i), Is.EqualTo(CoopAppearance.Encode(i, 0)));
+        }
+        CoopWardrobe Preview() => Object.FindAnyObjectByType<CoopAvatarView>().Wardrobe;
+        void NextSkin()
+        {
+            var button = menu.GetComponentsInChildren<Button>().Single(b => b.name == "Next Skin");
+            button.onClick.Invoke();
+        }
+        Click("coop.character");
+        yield return null;
+        Assert.That(Preview(), Is.EqualTo(old));
+        Click("wardrobe.customize");
+        NextSkin();
+        var first = old.With(CoopStyleSlot.Skin, 7);
+        Click(LocalizationKeys.CoopBack);
+        ButtonWith("›").onClick.Invoke();
+        Assert.That(Preview().Empty, Is.True);
+        Click("wardrobe.customize");
+        NextSkin();
+        var second = new CoopWardrobe().With(CoopStyleSlot.Skin, 1);
+        Click(LocalizationKeys.CoopBack);
+        ButtonWith("‹").onClick.Invoke();
+        Assert.That(Preview(), Is.EqualTo(first));
+        ButtonWith("›").onClick.Invoke();
+        Assert.That(Preview(), Is.EqualTo(second));
+        Click("coop.apply_look");
+        yield return null;
+        CoopAppearance.Load();
+        Assert.That(CoopAppearance.Character(CoopAppearance.Selected), Is.EqualTo(1));
+        Assert.That(CoopAppearance.Wardrobe, Is.EqualTo(second));
+        Assert.That(CoopAppearance.SavedWardrobe(0), Is.EqualTo(first));
+        Assert.That(CoopAppearance.SavedAppearance(0), Is.EqualTo(CoopAppearance.Encode(0, 1)));
+        Click("coop.character");
+        yield return null;
+        Click("wardrobe.customize");
+        Click("wardrobe.restore");
+        Click(LocalizationKeys.CoopBack);
+        ButtonWith("‹").onClick.Invoke();
+        Assert.That(Preview(), Is.EqualTo(first));
+        Click(LocalizationKeys.CoopBack);
+        yield return null;
+        Assert.That(CoopAppearance.Wardrobe, Is.EqualTo(second), "Cancelling must discard the draft reset.");
+        Click("coop.character");
+        yield return null;
+        Click("wardrobe.customize");
+        Click("wardrobe.restore");
+        Click("coop.apply_look");
+        yield return null;
+        CoopAppearance.Load();
+        Assert.That(CoopAppearance.Wardrobe.Empty, Is.True);
+        Assert.That(CoopAppearance.SavedWardrobe(0), Is.EqualTo(first));
+    }
+
+    [UnityTest]
+    public IEnumerator WardrobeSavesOnlyOnConfirmAndReopensFromLobby()
+    {
+        byte original = CoopAppearance.Selected;
+        var originalStyle = CoopAppearance.Wardrobe;
+        const string preference = "coop.appearance.v1";
+        using var stored = new StoredAppearance();
+        byte previousLook = CoopAppearance.Encode(CoopAppearance.Character(original), 1);
+        CoopAppearance.Save(previousLook, originalStyle);
+        Click("coop.character");
+        yield return null;
+        var name = menu.GetComponentsInChildren<TMP_Text>().Single(t => t.text == room.DisplayName);
+        Assert.That(name.richText, Is.False);
+        room.DisplayName = "Mavi 星";
+        CoopSession.Notify();
+        yield return null;
+        Assert.That(name.text, Is.EqualTo(room.DisplayName));
+        ButtonWith("›").onClick.Invoke();
+        Click(LocalizationKeys.CoopBack);
+        yield return null;
+        Assert.That(CoopAppearance.Selected, Is.EqualTo(previousLook));
+
+        Click("coop.character");
+        yield return null;
+        ButtonWith("›").onClick.Invoke();
+        int nextCharacter = (CoopAppearance.Character(previousLook) + 1) % CoopAppearance.Characters;
+        byte expected = CoopAppearance.SavedAppearance(nextCharacter);
+        var expectedStyle = CoopAppearance.SavedWardrobe(nextCharacter);
+        Click("coop.apply_look");
+        yield return null;
+        Assert.That(PlayerPrefs.GetInt(preference), Is.EqualTo(expected));
+        Assert.That(CoopAppearance.Wardrobe, Is.EqualTo(expectedStyle));
+        Assert.That(CoopAppearance.SavedAppearance(CoopAppearance.Character(previousLook)), Is.EqualTo(previousLook));
+        Click("coop.browse");
+        yield return null;
+        ButtonWith("Public shop   1 / 4").onClick.Invoke();
+        yield return null;
+        Click("coop.character");
+        yield return null;
+        Assert.That(Object.FindAnyObjectByType<CoopAvatarView>().Appearance, Is.EqualTo(expected));
+        Assert.That(menu.GetComponentsInChildren<TMP_Text>().Any(t => t.text == room.Members[0]), Is.True);
+        Click(LocalizationKeys.CoopBack);
+        yield return null;
+        Assert.That(room.InRoom, Is.True);
     }
 
     [UnityTest]

@@ -154,10 +154,11 @@ public class GameSceneLoader : MonoBehaviour
         try
         {
             bool reloadActiveGame = GameScenes.IsActiveGameScene();
-            AsyncOperation loadOperation = SceneManager.LoadSceneAsync(GameScenes.Game, LoadSceneMode.Single);
+            string shopScene = CoopSession.InShop ? GameScenes.CoopShop : GameScenes.Game;
+            AsyncOperation loadOperation = SceneManager.LoadSceneAsync(shopScene, LoadSceneMode.Single);
             if (loadOperation == null)
             {
-                Debug.LogError("GameSceneLoader: Failed to start loading " + GameScenes.Game + ".");
+                Debug.LogError("GameSceneLoader: Failed to start loading " + shopScene + ".");
                 if (loadingScreen != null)
                     loadingScreen.Hide();
                 _isLoading = false;

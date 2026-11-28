@@ -29,7 +29,11 @@ public partial class CoopShopQaPlayer
             Canvas.ForceUpdateCanvases();
             string prefix = (i + 1).ToString("D2");
             if (step == "capture")
+            {
+                var preview = FindAnyObjectByType<CoopAvatarPreview>();
+                while (preview && preview.isActiveAndEnabled && preview.IsAdjustingFrame) yield return null;
                 SaveBackgroundFrame(ResultPath(prefix + ".png"));
+            }
             else if (step == "buttons")
                 File.WriteAllLines(ResultPath(prefix + "-buttons.txt"), VisibleButtons().Select(b => b.name + "\t" + Caption(b)));
             else if (step.StartsWith("click:", StringComparison.Ordinal))

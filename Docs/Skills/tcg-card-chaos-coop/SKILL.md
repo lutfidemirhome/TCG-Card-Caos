@@ -9,10 +9,12 @@ Bu projede co-op işine başlarken çalıştığın proje kopyasındaki `AGENTS.
 
 ## Geliştirme ve test
 
+- Tek oyunculu mağazanın kaynağı co-op dalının ayrıldığı `full_release_card_1` sürümüdür (`959270336`). `Assets/Scenes/MainScene.unity` ve `MainScene.unity.meta` dosyalarını değiştirme. Unity testlerinde bu sahneyi yeniden kaydetme. Teslim ve commit öncesinde `git diff --exit-code 959270336 -- Assets/Scenes/MainScene.unity Assets/Scenes/MainScene.unity.meta` çıktısı boş olmalı.
 - Tek oyunculu mağaza, kart sunumu ve etkileşim zamanlaması için aynı eylemin tek oyunculu sürümünü referans al. Ağ üzerindeki sahiplik onayını kartın elde veya rafta görünme animasyonundan ayrı değerlendir.
 - Her geliştirme aşamasında değişikliğe uygun yerel çok oyunculu testi çalıştır. Kart işlemlerinde normal kartları, İngilizce ve Japonca PSA/TCG kartlarını, kapalı paketi ve açılan ürünleri kapsa. Hareket veya görüntü değiştiğinde üç botla iki katı ve merdivenleri gözle, kart netliğini ve kare sürelerini kontrol et.
 - Teste `MenuScene` üzerinden gir. Başlamadan Editor oyun sesini ve açacağın her bağımsız test oyuncusunun sesini kapat. Bilgisayarın genel ses düzeyini koru. Kullanıcı diğer monitörde çalışırken arka plan araçlarını kullan.
-- Son testten sonra Unity Console’u incele, hata ve istisnaların nedenini düzeltip yeniden doğrula. Test için açtığın oyun süreçlerini kapat. Editor’ün `MenuScene` açıkken Edit modunda ve sessiz kaldığını doğrula.
+- Co-op mağazasının katlarını, dolaplarını ve kart yerleşimini doğrudan `Assets/Scenes/CoopShop.unity` içinde düzenle. `MainScene` tek oyunculu mağazadır. Eski içerik araçlarını kullanırken hangi sahneye yazdıklarını kontrol et.
+- Son testten sonra Unity Console’u incele, hata ve istisnaların nedenini düzeltip yeniden doğrula. Test için açtığın oyun süreçlerini kapat. Mağaza yerleşimi üzerinde çalışırken `CoopShop` sahnesini düzenlemeye açık bırak. Diğer testlerden sonra `MenuScene` sahnesine dön. Her iki durumda da Editor’ün Edit modunda ve sessiz olduğunu doğrula.
 - İki gerçek Steam hesabıyla uçtan uca bağlantı, ses ve başarım doğrulamasını co-op tamamlandığında, yayın öncesinde yap. Sesli dinleme testi için kullanıcının son ses testi isteğini bekle.
 
 ## Her değişiklikte hafızayı güncelle

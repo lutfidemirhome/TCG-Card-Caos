@@ -136,6 +136,8 @@ public partial class CoopShopQaPlayer : MonoBehaviour
             yield return null;
         if (mode == "background")
             yield return BackgroundSteps();
+        else if (mode == "gallery")
+            yield return WalkGallery();
         else if (mode == "full-shop")
             yield return FullScene();
         else if (mode == "store")

@@ -38,6 +38,8 @@ public partial class CoopShopQaPlayer
         CoopSession.BeginShop();
         while (!GameScenes.IsActiveGameScene() || GameSceneLoader.IsLoading || !CardInstancedRenderManager.IsGameplayReady)
             yield return null;
+        Check(SceneManager.sceneCount == 1 && SceneManager.GetActiveScene().name == GameScenes.CoopShop,
+            "host and guests use the standalone co-op shop, including on reconnect");
         if (WelcomePopupView.IsWaitingForStart) Invoke(FindAnyObjectByType<WelcomePopupView>(), "OnStartClicked");
         GamePause.SetPaused(false);
         localHand = PlayerCardHand.Instance;

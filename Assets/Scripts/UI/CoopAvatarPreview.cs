@@ -10,13 +10,21 @@ public sealed class CoopAvatarPreview : MonoBehaviour, IBeginDragHandler, IDragH
     Transform orbit;
     RawImage image;
     Camera portrait;
+    Material studioFloor;
     RenderTexture target;
     readonly Vector3[] corners = new Vector3[4];
     float nextFrame, yaw;
     bool dragging;
     const int Layer = 31;
+    const float FocusDuration = .28f;
+    const float CameraDistance = 10f;
+    Vector3 feet, shoeCenter, hips, head, cameraCenter;
+    (Vector3 center, float halfHeight) startFrame, goalFrame;
+    float focusStarted;
+    bool movingCamera;
+    public bool IsAdjustingFrame => movingCamera;
 
-    public void Show(byte appearance)
+    public void Show(byte appearance, CoopWardrobe wardrobe = default, CoopStyleSlot? focus = null)
     {
         if (!stage)
         {
@@ -34,14 +42,14 @@ public sealed class CoopAvatarPreview : MonoBehaviour, IBeginDragHandler, IDragH
             orbit.SetParent(stage.transform, false);
             var cameraObject = new GameObject("Portrait camera");
             cameraObject.transform.SetParent(orbit, false);
-            cameraObject.transform.localPosition = Vector3.back * 3.5f;
+            cameraObject.transform.localRotation = Quaternion.Euler(12f, 0f, 0f);
             portrait = cameraObject.AddComponent<Camera>();
             portrait.orthographic = true;
             portrait.orthographicSize = 1.08f;
             portrait.nearClipPlane = .1f;
-            portrait.farClipPlane = 6;
+            portrait.farClipPlane = 30f;
             portrait.clearFlags = CameraClearFlags.SolidColor;
-            portrait.backgroundColor = new Color(.10f, .15f, .22f);
+            portrait.backgroundColor = new Color32(137, 150, 215, 255);
             portrait.cullingMask = 1 << Layer;
             portrait.allowHDR = false;
             portrait.allowMSAA = true;
@@ -54,24 +62,117 @@ public sealed class CoopAvatarPreview : MonoBehaviour, IBeginDragHandler, IDragH
             light.range = 5;
             light.intensity = 3.5f;
             light.cullingMask = 1 << Layer;
+            var floor = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            floor.name = "Studio floor";
+            floor.layer = Layer;
+            floor.transform.SetParent(stage.transform, false);
+            floor.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            floor.transform.localScale = new Vector3(40f, 40f, 1f);
+            var collider = floor.GetComponent<Collider>();
+            collider.enabled = false;
+            Destroy(collider);
+            var surface = floor.GetComponent<MeshRenderer>();
+            surface.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            surface.receiveShadows = false;
+            studioFloor = new Material(Resources.Load<Shader>("Coop/WardrobeFloor"));
+            surface.sharedMaterial = studioFloor;
         }
-        if (view.Appearance != appearance || !view.Model)
+        bool newRig = view.Appearance != appearance || !view.Model;
+        if (newRig || !view.Wardrobe.Equals(wardrobe))
         {
-            view.Configure(appearance, groundFeet: false);
+            view.Configure(appearance, groundFeet: false, wardrobe: wardrobe);
             if (!view.Model) return;
             foreach (var part in view.Model.GetComponentsInChildren<Transform>(true)) part.gameObject.layer = Layer;
+        }
+        if (newRig)
+        {
             var rig = view.Model.GetComponent<Animator>();
             rig.updateMode = AnimatorUpdateMode.UnscaledTime;
             rig.cullingMode = AnimatorCullingMode.AlwaysAnimate;
-            // Orbit the centre of the planted feet about world up. The actor itself
-            // never rotates or translates in response to the pointer.
-            Vector3 feet = (rig.GetBoneTransform(HumanBodyBones.LeftFoot).position
-                + rig.GetBoneTransform(HumanBodyBones.RightFoot).position) * .5f;
-            Vector3 pivot = stage.transform.InverseTransformPoint(feet);
-            orbit.localPosition = new Vector3(pivot.x, 0f, pivot.z);
-            portrait.transform.localPosition = new Vector3(0f, .79f * view.Model.transform.localScale.y, -3.5f);
+            // Sample once so idle breathing and consecutive swatch clicks do not move the camera.
+            Vector3 Bone(HumanBodyBones bone) => stage.transform.InverseTransformPoint(rig.GetBoneTransform(bone).position);
+            feet = (Bone(HumanBodyBones.LeftFoot) + Bone(HumanBodyBones.RightFoot)) * .5f;
+            var leftToe = rig.GetBoneTransform(HumanBodyBones.LeftToes);
+            var rightToe = rig.GetBoneTransform(HumanBodyBones.RightToes);
+            shoeCenter = leftToe && rightToe
+                ? Vector3.Lerp(feet, stage.transform.InverseTransformPoint((leftToe.position + rightToe.position) * .5f), .6f)
+                : feet;
+            hips = Bone(HumanBodyBones.Hips);
+            head = Bone(HumanBodyBones.Head);
+            // The broad shadow and the two contacts stay on the floor as the camera orbits.
+            void SetSole(string property, HumanBodyBones ankle, Transform toe)
+            {
+                var heel = rig.GetBoneTransform(ankle).position;
+                var tip = toe ? toe.position : heel;
+                studioFloor.SetVector(property, new Vector4(heel.x, heel.z, tip.x, tip.z));
+            }
+            SetSole("_LeftSole", HumanBodyBones.LeftFoot, leftToe);
+            SetSole("_RightSole", HumanBodyBones.RightFoot, rightToe);
         }
+        SetFocus(focus);
         Refresh();
+    }
+
+    (Vector3 center, float halfHeight) FrameFor(CoopStyleSlot? slot)
+    {
+        float height = head.y - feet.y;
+        Vector3 up = Vector3.up * height;
+        switch (slot)
+        {
+            case CoopStyleSlot.Eyes:
+            case CoopStyleSlot.Glasses:
+            case CoopStyleSlot.GlassesColor:
+                return (head + up * .075f, height * .145f);
+            case CoopStyleSlot.Face:
+            case CoopStyleSlot.Skin:
+                return (head + up * .045f, height * .21f);
+            case CoopStyleSlot.Hair:
+            case CoopStyleSlot.HairColor:
+            case CoopStyleSlot.Hat:
+            case CoopStyleSlot.HatColor:
+                return (head, height * .285f);
+            case CoopStyleSlot.Scarf:
+            case CoopStyleSlot.ScarfColor:
+                return (head - up * .085f, height * .275f);
+            case CoopStyleSlot.Top:
+            case CoopStyleSlot.TopColor:
+                return (Vector3.Lerp(hips, head, .38f), height * .43f);
+            case CoopStyleSlot.Bottom:
+            case CoopStyleSlot.BottomColor:
+                return (Vector3.Lerp(feet, hips, .54f), height * .415f);
+            case CoopStyleSlot.Shoes:
+            case CoopStyleSlot.ShoeColor:
+                // Include the soles and their contact patch from either side of the orbit.
+                return (shoeCenter + up * .055f, height * .30f);
+            default: // Full outfits and the preset screen.
+                return (new Vector3(feet.x, .79f * view.Model.transform.localScale.y, feet.z), 1.08f);
+        }
+    }
+
+    void SetFocus(CoopStyleSlot? slot)
+    {
+        var next = FrameFor(slot);
+        if (next.center == goalFrame.center && Mathf.Approximately(next.halfHeight, goalFrame.halfHeight)) return;
+        bool first = goalFrame.halfHeight == 0f;
+        goalFrame = next;
+        if (first)
+        {
+            PlaceCamera(next.center, next.halfHeight);
+            return;
+        }
+        startFrame = (cameraCenter, portrait.orthographicSize);
+        focusStarted = Time.unscaledTime;
+        movingCamera = true;
+    }
+
+    void PlaceCamera(Vector3 center, float halfHeight)
+    {
+        // Keep the orbit upright at every zoom and the studio light at its original height.
+        cameraCenter = center;
+        orbit.localPosition = new Vector3(center.x, 0f, center.z);
+        portrait.transform.localPosition = Vector3.up * center.y
+            + portrait.transform.localRotation * (Vector3.back * CameraDistance);
+        portrait.orthographicSize = halfHeight;
     }
 
     void Refresh() { nextFrame = 0; }
@@ -81,6 +182,14 @@ public sealed class CoopAvatarPreview : MonoBehaviour, IBeginDragHandler, IDragH
         float now = Time.unscaledTime;
         portrait.enabled = dragging || now >= nextFrame;
         if (!portrait.enabled) return;
+        if (movingCamera)
+        {
+            float progress = Mathf.Clamp01((now - focusStarted) / FocusDuration);
+            float eased = Mathf.SmoothStep(0f, 1f, progress);
+            PlaceCamera(Vector3.Lerp(startFrame.center, goalFrame.center, eased),
+                Mathf.Lerp(startFrame.halfHeight, goalFrame.halfHeight, eased));
+            movingCamera = progress < 1f;
+        }
         EnsureTarget();
         portrait.enabled = target != null;
         nextFrame = now + 1f / 30f;
@@ -141,6 +250,7 @@ public sealed class CoopAvatarPreview : MonoBehaviour, IBeginDragHandler, IDragH
     void OnDestroy()
     {
         if (stage) Destroy(stage);
+        if (studioFloor) Destroy(studioFloor);
         ReleaseTarget();
     }
 }

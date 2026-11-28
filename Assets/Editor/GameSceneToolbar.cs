@@ -37,7 +37,8 @@ public static class GameSceneToolbar
         switch (Path.GetFileNameWithoutExtension(path))
         {
             case "MenuScene": return "Ana Menü";
-            case "MainScene": return "Oyun";
+            case GameScenes.Game: return "Tek oyunculu mağaza";
+            case GameScenes.CoopShop: return "Co-op mağazası";
             case "BootScene": return "Başlangıç";
             default: return string.IsNullOrEmpty(path) ? "Seç" : Path.GetFileNameWithoutExtension(path);
         }
@@ -73,6 +74,8 @@ public static class GameSceneToolbar
     static void MenuScene() => Open("Assets/Scenes/MenuScene.unity");
     [MenuItem("TCG Card Chaos/Scenes/Oyun")]
     static void MainScene() => Open("Assets/Scenes/MainScene.unity");
+    [MenuItem("TCG Card Chaos/Scenes/Co-op Mağazası")]
+    static void CoopShop() => Open("Assets/Scenes/CoopShop.unity");
     [MenuItem("TCG Card Chaos/Scenes/Başlangıç")]
     static void BootScene() => Open("Assets/Scenes/BootScene.unity");
 }

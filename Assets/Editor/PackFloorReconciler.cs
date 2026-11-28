@@ -116,7 +116,7 @@ public static class PackFloorReconciler
             || !layout.gameObject.scene.isLoaded || EditorUtility.IsPersistent(layout)
             || PrefabStageUtility.GetPrefabStage(layout.gameObject) != null
             || layout.MainLevelRoot == null || !layout.MainLevelRoot.gameObject.activeInHierarchy)
-            throw new InvalidOperationException("Aktif MainScene ve Physics_Card_Level/Main_Level gerekli.");
+            throw new InvalidOperationException("Aktif mağaza sahnesi ve Physics_Card_Level/Main_Level gerekli.");
 
         var plan = new Plan();
         var nextIds = DefinitionIds(after);

@@ -20,8 +20,8 @@ static class MainSceneTextureTeardown
     {
         if (state == PlayModeStateChange.ExitingEditMode)
         {
-            var scene = SceneManager.GetActiveScene().name;
-            if ((scene != GameScenes.Game && scene != GameScenes.MainMenu && scene != GameScenes.Boot)
+            var scene = SceneManager.GetActiveScene();
+            if ((!GameScenes.IsGameScene(scene) && scene.name != GameScenes.MainMenu && scene.name != GameScenes.Boot)
                 || SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11
                 || !Application.unityVersion.StartsWith("6000.6.", StringComparison.Ordinal)) return;
             SessionState.SetBool(EditValueKey, Texture.allowThreadedTextureCreation);

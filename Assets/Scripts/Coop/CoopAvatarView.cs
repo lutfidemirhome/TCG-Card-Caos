@@ -11,6 +11,8 @@ public sealed class CoopAvatarView : MonoBehaviour
     static readonly List<CoopAvatarView> namedPlayers = new List<CoopAvatarView>(CoopSession.Capacity - 1);
     static Camera observer;
     public byte Appearance { get; private set; } = byte.MaxValue;
+    CoopAvatarWardrobe dressing;
+    public CoopWardrobe Wardrobe { get; private set; }
     public Transform Grip { get; private set; }
     public int ItemsHeld { get; set; }
     public bool RunEnabled { get; set; }
@@ -34,9 +36,16 @@ public sealed class CoopAvatarView : MonoBehaviour
     static readonly int Running = Animator.StringToHash("Running");
     static readonly int RunCadence = Animator.StringToHash("RunCadence");
 
-    public void Configure(byte appearance, float feetOffset = 0, bool groundFeet = true)
+    public void Configure(byte appearance, float feetOffset = 0, bool groundFeet = true, CoopWardrobe wardrobe = default)
     {
-        if (!CoopAppearance.Valid(appearance) || (Model && Appearance == appearance)) return;
+        if (!CoopAppearance.Valid(appearance) || !wardrobe.Valid) return;
+        if (Model && Appearance == appearance)
+        {
+            if (!Wardrobe.Equals(wardrobe)) ApplyWardrobe(wardrobe);
+            return;
+        }
+        dressing = null;
+        Wardrobe = default;
         feet = feetOffset;
         var prefab = Resources.Load<GameObject>("Coop/Look" + appearance);
         if (!prefab) return;
@@ -85,7 +94,15 @@ public sealed class CoopAvatarView : MonoBehaviour
         lastPosition = transform.position;
         velocity = Vector3.zero;
         walkingBackwards = false;
+        if (!wardrobe.Empty) ApplyWardrobe(wardrobe);
         PoseGrip();
+    }
+
+    void ApplyWardrobe(CoopWardrobe wardrobe)
+    {
+        dressing ??= new CoopAvatarWardrobe(rig, Appearance);
+        dressing.Apply(wardrobe);
+        Wardrobe = wardrobe;
     }
 
     void Update()

@@ -22,10 +22,35 @@ public sealed class CoopLobbyPanel : MonoBehaviour
     bool wardrobe, confirmOverwrite;
     ulong removeTarget;
     byte draft;
+    readonly CoopWardrobe[] draftStyles = new CoopWardrobe[CoopAppearance.Characters];
+    CoopWardrobe DraftStyle
+    {
+        get => draftStyles[CoopAppearance.Character(draft)];
+        set => draftStyles[CoopAppearance.Character(draft)] = value;
+    }
+    bool editingParts;
+    int stylePage;
+    RectTransform presetControls, partControls;
+    Button restorePreset;
+    static readonly (string Key, string Icon, CoopStyleSlot[] Slots)[] categories = {
+        ("wardrobe.body", "Face", new[] { CoopStyleSlot.Face, CoopStyleSlot.Skin, CoopStyleSlot.Hair, CoopStyleSlot.HairColor, CoopStyleSlot.Eyes }),
+        ("wardrobe.clothes", "Shirt", new[] { CoopStyleSlot.Top, CoopStyleSlot.TopColor, CoopStyleSlot.Bottom, CoopStyleSlot.BottomColor }),
+        ("wardrobe.outfits", "Shoe", new[] { CoopStyleSlot.Suit, CoopStyleSlot.SuitColor, CoopStyleSlot.Shoes, CoopStyleSlot.ShoeColor }),
+        ("wardrobe.accessories", "Glasses", new[] { CoopStyleSlot.Hat, CoopStyleSlot.HatColor, CoopStyleSlot.Glasses, CoopStyleSlot.GlassesColor, CoopStyleSlot.Scarf, CoopStyleSlot.ScarfColor })
+    };
+    readonly Image[] categoryTabs = new Image[categories.Length];
+    Sprite inactiveTab;
+    sealed class PartRow
+    {
+        public RectTransform Root;
+        public TMP_Text Caption, Value;
+        public Button Previous, Next;
+    }
+    readonly PartRow[] partRows = new PartRow[6];
     CoopAvatarPreview portraitPreview;
     TMP_Text wardrobeName;
     TMP_Text wardrobePeers, wardrobePeersHeading;
-    TMP_Text wardrobeCharacter, wardrobeOutfit;
+    TMP_Text wardrobeCharacter;
 
     public static void Install(MainMenuView menu, Button entry)
     {
@@ -87,6 +112,13 @@ public sealed class CoopLobbyPanel : MonoBehaviour
     void Back()
     {
         if (confirmOverwrite || removeTarget != 0) { confirmOverwrite = false; removeTarget = 0; MarkDirty(); return; }
+        if (wardrobe && editingParts)
+        {
+            editingParts = false;
+            portraitPreview.Show(draft, DraftStyle);
+            RefreshWardrobe();
+            return;
+        }
         if (wardrobe) { wardrobe = false; MarkDirty(); return; }
         if (viewingFriends) { viewingFriends = false; page = 0; MarkDirty(); return; }
         if (preview) { preview = false; MarkDirty(); return; }
@@ -331,15 +363,20 @@ public sealed class CoopLobbyPanel : MonoBehaviour
     void OpenWardrobe()
     {
         draft = CoopAppearance.Selected;
+        for (int i = 0; i < draftStyles.Length; i++) draftStyles[i] = CoopAppearance.SavedWardrobe(i);
+        stylePage = 0;
+        editingParts = false;
         wardrobe = true;
         MarkDirty();
     }
 
     void RefreshWardrobe()
     {
-        heading.text = T("coop.character");
+        heading.text = T(editingParts ? "wardrobe.customize" : "coop.character");
+        presetControls.gameObject.SetActive(!editingParts);
+        partControls.gameObject.SetActive(editingParts);
+        if (editingParts) RefreshParts();
         wardrobeCharacter.text = Localization.Format(LocalizationKeys.CoopCharacterNumber, CoopAppearance.Character(draft) + 1);
-        wardrobeOutfit.text = Localization.Format(LocalizationKeys.CoopOutfitNumber, CoopAppearance.Outfit(draft) + 1);
         string name = (CoopSession.Rooms as ICoopPlayerProfile)?.DisplayName;
         wardrobeName.text = string.IsNullOrWhiteSpace(name) ? T("coop.local_player") : CoopSession.SingleLineName(name);
         var room = CoopSession.Rooms;
@@ -360,28 +397,149 @@ public sealed class CoopLobbyPanel : MonoBehaviour
         var screen = Rect("Turntable", contents, new Vector2(340, 442), new Vector2(-186, 28));
         screen.gameObject.AddComponent<RawImage>();
         portraitPreview = screen.gameObject.AddComponent<CoopAvatarPreview>();
+        presetControls = Rect("Presets", contents, contents.sizeDelta, Vector2.zero);
+        partControls = Rect("Clothing options", contents, contents.sizeDelta, Vector2.zero);
         wardrobeName = Text(contents, "", new Vector2(665, 53), new Vector2(0, 265), 35);
-        wardrobePeersHeading = Text(contents, "", new Vector2(335, 30), new Vector2(185, -159), 23);
+        wardrobePeersHeading = Text(presetControls, "", new Vector2(335, 30), new Vector2(185, -159), 23);
         BindCaption(wardrobePeersHeading, LocalizationKeys.CoopMembers);
-        wardrobePeers = Text(contents, "", new Vector2(335, 78), new Vector2(185, -213), 24);
-        wardrobeCharacter = Text(contents, "", new Vector2(252, 62), new Vector2(184, 132), 38);
-        wardrobeOutfit = Text(contents, "", new Vector2(252, 62), new Vector2(184, -36), 38);
-        void Change(int preset, int clothes)
+        wardrobePeers = Text(presetControls, "", new Vector2(335, 78), new Vector2(185, -213), 24);
+        wardrobeCharacter = Text(presetControls, "", new Vector2(252, 62), new Vector2(184, 126), 38);
+        void ShowCharacter(int offset)
         {
-            int c = (CoopAppearance.Character(draft) + preset + CoopAppearance.Characters) % CoopAppearance.Characters;
-            int o = (CoopAppearance.Outfit(draft) + clothes + CoopAppearance.Outfits) % CoopAppearance.Outfits;
-            draft = CoopAppearance.Encode(c, o);
+            int character = (CoopAppearance.Character(draft) + offset + CoopAppearance.Characters) % CoopAppearance.Characters;
+            draft = CoopAppearance.SavedAppearance(character);
             RefreshWardrobe();
-            portraitPreview.Show(draft);
+            portraitPreview.Show(draft, DraftStyle);
         }
-        Button("‹", 73, 67, 98, () => Change(-1, 0));
-        Button("›", 296, 67, 98, () => Change(1, 0));
-        Button("‹", 73, -101, 98, () => Change(0, -1));
-        Button("›", 296, -101, 98, () => Change(0, 1));
-        BindCaption(Text(contents, "", new Vector2(410, 46), new Vector2(-186, -223), 28), "coop.rotate");
+        Button("‹", 73, 60, 98, () => ShowCharacter(-1), parent: presetControls);
+        Button("›", 296, 60, 98, () => ShowCharacter(1), parent: presetControls);
+        var customize = Button("", 184, -43, 335, () => { editingParts = true; RefreshWardrobe(); }, parent: presetControls);
+        customize.name = "Customize character";
+        BindCaption(customize, "wardrobe.customize");
+        BuildPartControls();
+        BindCaption(Text(presetControls, "", new Vector2(410, 46), new Vector2(-186, -223), 28), "coop.rotate");
+        restorePreset = Button("", -186, -231, 298, () =>
+        {
+            DraftStyle = default;
+            portraitPreview.Show(draft);
+            RefreshParts();
+        }, parent: partControls);
+        BindCaption(restorePreset,"wardrobe.restore");
         BindCaption(Button("", -185, -306, 345, Back, backButton: true), LocalizationKeys.CoopBack);
-        BindCaption(Button("", 185, -306, 345, () => { CoopAppearance.Save(draft); Back(); }), "coop.apply_look");
-        Change(0, 0);
+        BindCaption(Button("", 185, -306, 345, () => { CoopAppearance.SaveCharacters(draft, draftStyles); editingParts = false; Back(); }), "coop.apply_look");
+        ShowCharacter(0);
+    }
+
+    void BuildPartControls()
+    {
+        inactiveTab = Resources.Load<Sprite>("UI/Wardrobe/Tab");
+        for (int i = 0; i < categories.Length; i++)
+        {
+            int index = i;
+            var category = categories[i];
+            var tab = Button("", 99 + 211 * (i % 2), 208 - 65 * (i / 2), 204,
+                () => SelectCategory(index), parent: partControls);
+            tab.name = category.Key;
+            ((RectTransform)tab.transform).sizeDelta = new Vector2(204, 60);
+            categoryTabs[i] = tab.image;
+            var caption = tab.GetComponentInChildren<TMP_Text>();
+            caption.rectTransform.sizeDelta = new Vector2(148, 54);
+            caption.rectTransform.anchoredPosition = new Vector2(18, 1);
+            caption.textWrappingMode = TextWrappingModes.Normal;
+            caption.lineSpacing = -14f;
+            caption.fontSizeMin = 15;
+            caption.fontSizeMax = 24;
+            BindCaption(tab, category.Key);
+            var icon = Rect("Icon", tab.transform, new Vector2(33, 33), new Vector2(-74, 1)).gameObject.AddComponent<Image>();
+            icon.sprite = Resources.Load<Sprite>("UI/Wardrobe/" + category.Icon);
+            icon.preserveAspect = true;
+            icon.raycastTarget = false;
+        }
+        for (int i = 0; i < partRows.Length; i++)
+        {
+            int rowIndex = i;
+            var row = partRows[i] = new PartRow();
+            row.Root = Rect("Option " + i, partControls, new Vector2(372, 60), new Vector2(204, 76 - i * 61));
+            row.Caption = Text(row.Root, "", new Vector2(236, 33), new Vector2(0, 14), 27);
+            row.Value = Text(row.Root, "", new Vector2(176, 26), new Vector2(0, -16), 22);
+            row.Previous = Button("‹", -151, 0, 62, () => ChangePart(rowIndex,-1), parent: row.Root);
+            row.Next = Button("›", 151, 0, 62, () => ChangePart(rowIndex,1), parent: row.Root);
+            ((RectTransform)row.Previous.transform).sizeDelta = ((RectTransform)row.Next.transform).sizeDelta = new Vector2(62,52);
+        }
+    }
+
+    void SelectCategory(int index)
+    {
+        if (stylePage == index) return;
+        stylePage = index;
+        portraitPreview.Show(draft, DraftStyle);
+        RefreshParts();
+    }
+
+    void ChangePart(int row, int increment)
+    {
+        var slot = categories[stylePage].Slots[row];
+        int count = CoopWardrobe.Last(slot) + 1;
+        DraftStyle = DraftStyle.With(slot, (DraftStyle.Get(slot) + increment + count) % count);
+        portraitPreview.Show(draft, DraftStyle, slot);
+        RefreshParts();
+    }
+
+    void RefreshParts()
+    {
+        restorePreset.interactable = !DraftStyle.Empty;
+        for (int i = 0; i < categoryTabs.Length; i++)
+            categoryTabs[i].overrideSprite = i == stylePage ? null : inactiveTab;
+        var slots = categories[stylePage].Slots;
+        for (int i = 0; i < partRows.Length; i++)
+        {
+            var row = partRows[i];
+            row.Root.gameObject.SetActive(i < slots.Length);
+            if (i >= slots.Length) continue;
+            var slot = slots[i];
+            int value = DraftStyle.Get(slot);
+            row.Next.name = "Next " + slot;
+            row.Previous.name = "Previous " + slot;
+            row.Caption.text = T(CoopWardrobe.Label(slot));
+            row.Value.text = PartValue(slot, value);
+            bool enabled = true;
+            if (slot == CoopStyleSlot.HatColor) enabled = DraftStyle.Get(CoopStyleSlot.Hat) > 0;
+            if (slot == CoopStyleSlot.ScarfColor)
+            {
+                int scarf = DraftStyle.Get(CoopStyleSlot.Scarf), suit = DraftStyle.Get(CoopStyleSlot.Suit);
+                enabled = scarf < 4 && (scarf > 0 || (suit == 0 && DraftStyle.Get(CoopStyleSlot.Top) == 10) ||
+                    (suit == 4 && CoopAppearance.Character(draft) % 2 == 0));
+            }
+            if (slot == CoopStyleSlot.GlassesColor) enabled = DraftStyle.Get(CoopStyleSlot.Glasses) > 0;
+            if (slot == CoopStyleSlot.SuitColor) enabled = DraftStyle.Get(CoopStyleSlot.Suit) > 0;
+            if (slot == CoopStyleSlot.TopColor || slot == CoopStyleSlot.BottomColor) enabled = DraftStyle.Get(CoopStyleSlot.Suit) == 0;
+            if (slot == CoopStyleSlot.HairColor) enabled = DraftStyle.Get(CoopStyleSlot.Hair) != 32 || DraftStyle.Get(CoopStyleSlot.Hat) != 0;
+            if (slot == CoopStyleSlot.ShoeColor) enabled = DraftStyle.Get(CoopStyleSlot.Shoes) != 8;
+            row.Previous.interactable = row.Next.interactable = enabled;
+        }
+    }
+
+    static string PartValue(CoopStyleSlot slot, int value)
+    {
+        if (value == 0)
+        {
+            bool accessory = slot == CoopStyleSlot.Hat || slot == CoopStyleSlot.Glasses || slot == CoopStyleSlot.Suit;
+            return T(accessory ? "wardrobe.none" : "wardrobe.preset");
+        }
+        int last = CoopWardrobe.Last(slot);
+        if (slot == CoopStyleSlot.Hair || slot == CoopStyleSlot.Shoes || slot == CoopStyleSlot.Scarf)
+        {
+            if (value == last) return T("wardrobe.none");
+            last--;
+        }
+        if (slot == CoopStyleSlot.Bottom || slot == CoopStyleSlot.Shoes || slot == CoopStyleSlot.Glasses)
+            return T(CoopWardrobe.Label(slot) + "_" + value);
+        if (slot == CoopStyleSlot.Hat)
+        {
+            if (value == 11) return T("wardrobe.helmet");
+            return T(value <= 5 ? "wardrobe.cap" : "wardrobe.beanie") + " " + ((value - 1) % 5 + 1);
+        }
+        return value + " / " + last;
     }
 
     void DrawFriends(ICoopRooms room, ICoopRoomInvites invites)
@@ -501,9 +659,9 @@ public sealed class CoopLobbyPanel : MonoBehaviour
         control.GetComponentInChildren<TMP_Text>(true).gameObject.AddComponent<LocalizedText>().SetKey(key);
     void Note(string key) => Text(contents, T(key), new Vector2(790, 55), new Vector2(0, -244), 28);
 
-    Button Button(string caption, float x, float y, float width, Action click, bool enabled = true, bool backButton = false)
+    Button Button(string caption, float x, float y, float width, Action click, bool enabled = true, bool backButton = false, Transform parent = null)
     {
-        RectTransform rect = Rect("Button", contents, new Vector2(width, 66), new Vector2(x, y));
+        RectTransform rect = Rect("Button", parent ? parent : contents, new Vector2(width, 66), new Vector2(x, y));
         var image = rect.gameObject.AddComponent<Image>();
         SettingsArt.Apply(image, backButton ? SettingsArt.ButtonCancel : SettingsArt.ButtonSave, new Color(.22f, .52f, .73f));
         image.preserveAspect = false;

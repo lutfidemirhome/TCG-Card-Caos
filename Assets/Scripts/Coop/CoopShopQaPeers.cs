@@ -148,7 +148,7 @@ public partial class CoopShopQaPlayer
     {
         BeginPhase("configure local peers");
         var menu = SceneManager.GetActiveScene();
-        var shop = SceneManager.CreateScene(GameScenes.Game);
+        var shop = SceneManager.CreateScene(GameScenes.CoopShop);
         SceneManager.SetActiveScene(shop);
         yield return SceneManager.UnloadSceneAsync(menu);
         typeof(CoopSession).GetProperty("InShop").SetValue(null, true);

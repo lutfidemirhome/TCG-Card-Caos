@@ -6,8 +6,8 @@ Runs shop regressions in isolated, muted Windows players. Build the player with 
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('store','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa')]
-    [string[]]$Cases = @('store','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa')
+    [ValidateSet('store','gallery','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa')]
+    [string[]]$Cases = @('store','gallery','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa')
 )
 $ErrorActionPreference = 'Stop'
 $player = Get-Item -LiteralPath (Join-Path $env:TEMP 'TCGCoopShopQA/player/CoopShopQA.exe')
@@ -51,11 +51,12 @@ $failed = @()
 foreach ($scenario in ($Cases | Select-Object -Unique)) {
     $folder = [IO.Directory]::CreateDirectory((Join-Path $run $scenario)).FullName
     $processes = @()
-    $numbers = if ($scenario -eq 'store') { 1 } else { 1..4 }
+    $singlePlayerTest = $scenario -in @('store','gallery')
+    $numbers = if ($singlePlayerTest) { 1 } else { 1..4 }
     $saveLock = $null
     $ownsSaveLock = $false
     try {
-        if ($scenario -eq 'store') {
+        if ($singlePlayerTest) {
             $saveLock = [Threading.Mutex]::new($false, 'Local\OddForge-CoopShopQA-Store')
             try { $ownsSaveLock = $saveLock.WaitOne(0) }
             catch [Threading.AbandonedMutexException] { $ownsSaveLock = $true }

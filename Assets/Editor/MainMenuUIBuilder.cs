@@ -463,7 +463,7 @@ public static class MainMenuUIBuilder
         Selection.activeGameObject = canvas.gameObject;
         EditorSceneManager.MarkSceneDirty(scene);
         EditorSceneManager.SaveScene(scene, MenuScenePath);
-        EnsureBuildSettings();
+        MainMenuSceneSetup.EnsureBuildSettings();
 
         EditorUtility.SetDirty(table);
         AssetDatabase.SaveAssets();
@@ -1791,16 +1791,4 @@ public static class MainMenuUIBuilder
         AssetDatabase.CreateFolder(parent, folderName);
     }
 
-    static void EnsureBuildSettings()
-    {
-        const string gameScenePath = "Assets/Scenes/MainScene.unity";
-        if (!File.Exists(gameScenePath))
-            return;
-
-        EditorBuildSettings.scenes = new[]
-        {
-            new EditorBuildSettingsScene(MenuScenePath, true),
-            new EditorBuildSettingsScene(gameScenePath, true),
-        };
-    }
 }

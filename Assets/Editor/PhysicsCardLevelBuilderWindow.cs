@@ -426,7 +426,7 @@ public class PhysicsCardLevelBuilderWindow : EditorWindow
         PhysicsLevelLayout layout = PhysicsLevelLayout.FindExisting();
         if (layout == null)
         {
-            EditorUtility.DisplayDialog("Japan Spawn Volume", "Physics_Card_Level missing. MainScene açık mı?", "OK");
+            EditorUtility.DisplayDialog("Japan Spawn Volume", "Physics_Card_Level bulunamadı. Mağaza sahnesini aç.", "OK");
             return;
         }
 
@@ -449,7 +449,7 @@ public class PhysicsCardLevelBuilderWindow : EditorWindow
         PhysicsLevelLayout layout = PhysicsLevelLayout.FindExisting();
         if (layout == null)
         {
-            EditorUtility.DisplayDialog("Missing Series", "Physics_Card_Level missing. MainScene açık mı?", "OK");
+            EditorUtility.DisplayDialog("Missing Series", "Physics_Card_Level bulunamadı. Mağaza sahnesini aç.", "OK");
             return;
         }
 
@@ -541,12 +541,17 @@ public class PhysicsCardLevelBuilderWindow : EditorWindow
                 "İptal"))
             return;
 
-        const string scenePath = "Assets/Scenes/MainScene.unity";
-        UnityEngine.SceneManagement.Scene scene = EditorSceneManager.OpenScene(scenePath);
+        var scene = SceneManager.GetActiveScene();
+        if (!GameScenes.IsGameScene(scene) || SceneManager.sceneCount != 1)
+        {
+            string path = GameScenes.IsGameScene(scene) ? scene.path : "Assets/Scenes/MainScene.unity";
+            if (!Application.isBatchMode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+            scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Single);
+        }
         PhysicsLevelLayout layout = PhysicsLevelLayout.FindExisting();
         if (layout == null)
         {
-            Debug.LogError("TCG Card Chaos: Physics_Card_Level missing in MainScene.");
+            Debug.LogError("TCG Card Chaos: Physics_Card_Level missing in " + scene.name);
             return;
         }
 

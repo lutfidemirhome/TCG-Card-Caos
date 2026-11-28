@@ -56,7 +56,7 @@ public sealed class CoopBotShop : MonoBehaviour
     {
         if (!requested) return;
         if (scene.name == GameScenes.MainMenu) { requested = false; return; }
-        if (scene.name != GameScenes.Game) return;
+        if (scene.name != GameScenes.CoopShop) return;
         requested = false;
         new GameObject("Local co-op bot shop").AddComponent<CoopBotShop>();
     }
@@ -116,7 +116,8 @@ public sealed class CoopBotShop : MonoBehaviour
             agent.updateUpAxis = false;
             actor.SetActive(true);
             var view = actor.AddComponent<CoopAvatarView>();
-            view.Configure(CoopAppearance.Encode((CoopAppearance.Character(CoopAppearance.Selected) + i + 1) % 4, i % CoopAppearance.Outfits));
+            int character = (CoopAppearance.Character(CoopAppearance.Selected) + i + 1) % CoopAppearance.Characters;
+            view.Configure(CoopAppearance.SavedAppearance(character), wardrobe: CoopAppearance.SavedWardrobe(character));
             ulong id = peers[i + 1];
             bots[i] = new Bot { Id = id, Agent = agent, View = view, WalkSpeed = agent.speed, Wait = Time.time + .4f * i };
         }

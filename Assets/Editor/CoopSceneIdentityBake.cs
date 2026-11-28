@@ -13,7 +13,7 @@ public static class CoopSceneIdentityBake
     public static void Bake()
     {
         if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Edit mode required.");
-        const string path = "Assets/Scenes/MainScene.unity";
+        const string path = "Assets/Scenes/CoopShop.unity";
         var scene = SceneManager.GetSceneByPath(path);
         bool opened = !scene.isLoaded;
         if (opened) scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
