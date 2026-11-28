@@ -27,6 +27,8 @@ public static class CardGroundStack
     // Skills observe membership changes without invalidating the cabinet/HUD progress cache.
     public static ulong MembershipRevision { get; private set; }
 
+    internal static bool ContainsSkillCard(WorldCard card) => GroundCardSet.Contains(card) || PhysicsCardSet.Contains(card);
+
     public static void CopyCardsForSkill(List<WorldCard> destination)
     {
         destination.Clear();
@@ -96,6 +98,7 @@ public static class CardGroundStack
             return;
 
         GroundCards.Add(card);
+        if (SpatialBuckets.Count != 0) InsertIntoSpatialBucket(card);
         MembershipRevision++;
     }
 
@@ -164,6 +167,22 @@ public static class CardGroundStack
 
     static readonly HashSet<WorldCard> RayCandidateSeen = new HashSet<WorldCard>();
     static readonly HashSet<long> RayCellSeen = new HashSet<long>();
+
+    internal static void CollectNearby(Vector3 center, float radius, List<WorldCard> results)
+    {
+        results.Clear();
+        if (GroundCards.Count == 0) return;
+        EnsureSpatialBucketsBuilt();
+        float cell = SpatialCellSize;
+        int xMin = Mathf.FloorToInt((center.x - radius) / cell);
+        int xMax = Mathf.FloorToInt((center.x + radius) / cell);
+        int zMin = Mathf.FloorToInt((center.z - radius) / cell);
+        int zMax = Mathf.FloorToInt((center.z + radius) / cell);
+        for (int z = zMin; z <= zMax; z++)
+            for (int x = xMin; x <= xMax; x++)
+                if (SpatialBuckets.TryGetValue(PackCell(x, z), out var cards))
+                    results.AddRange(cards);
+    }
 
     /// <summary>Collect ground cards near a view ray (spatial cells when many cards are tracked).</summary>
     public static void CollectRayCandidates(Ray ray, float maxDistance, List<WorldCard> results)

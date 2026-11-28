@@ -115,10 +115,12 @@ public static class PackOpenSequence
         _pendingPackSave.SetPosition(pack.transform.position);
         _pendingPackSave.SetRotation(pack.transform.rotation);
         PendingCards.Clear();
+        var room = CoopShopCards.Active;
+        var products = room?.RevealProducts(pack);
         bool completed = false;
         try
         {
-            yield return RunValidated(hand, pack, camera, contents);
+            yield return RunValidated(hand, pack, camera, contents, room, products);
             completed = true;
         }
         finally
@@ -132,7 +134,6 @@ public static class PackOpenSequence
                     {
                         if (card == null)
                             continue;
-                        CoopShopCards.DiscardReveal(card);
                         card.gameObject.SetActive(false);
                         Object.Destroy(card.gameObject);
                     }
@@ -143,13 +144,21 @@ public static class PackOpenSequence
                 {
                     // After commit, all five cards are owned. A stopped reveal must
                     // finish delivery rather than leave them parented to a hidden UI root.
-                    if (hand != null && hand.isActiveAndEnabled)
+                    if (products != null && room == CoopShopCards.Active)
+                    {
+                        room.RequestRevealBatch(products);
+                        foreach (var id in products)
+                            room.FinishRevealCard(id, hand && hand.isActiveAndEnabled ? hand : null, 0f, true);
+                    }
+                    else if (products == null && hand != null && hand.isActiveAndEnabled)
                         foreach (WorldCard card in PendingCards)
-                            if (card != null && !CoopShopCards.CollectReveal(card))
+                            if (card != null)
                                 hand.RestoreHeldCard(card);
                     if (pack != null)
                         Object.Destroy(pack.gameObject);
                 }
+                if (products != null)
+                    foreach (var id in products) room.ForgetPreview(id);
                 if (_pendingRevealRoot != null)
                     Object.Destroy(_pendingRevealRoot.gameObject);
                 if (_pendingBackdrop != null)
@@ -165,7 +174,9 @@ public static class PackOpenSequence
         PlayerCardHand hand,
         WorldBoosterPack pack,
         Camera camera,
-        IReadOnlyList<CardDefinition> contents)
+        IReadOnlyList<CardDefinition> contents,
+        CoopShopCards room,
+        System.Guid[] products)
     {
         pack.BeginOpening();
         hand.SetHandInputLocked(true);
@@ -311,12 +322,26 @@ public static class PackOpenSequence
         yield return RevealMexicanWaveRoutine(revealCards, revealScale);
 
         // Hold the reveal screen until the player presses F to collect cards into the hand.
-        hand.SetAwaitingRevealCollect(true);
-        while (!hand.ConsumeRevealCollectRequest())
-            yield return null;
-        hand.SetAwaitingRevealCollect(false);
-        hand.SetPackOpenMovementLocked(false);
+        do
+        {
+            hand.SetAwaitingRevealCollect(true);
+            while (!hand.ConsumeRevealCollectRequest())
+            {
+                if (products != null && room != CoopShopCards.Active) yield break;
+                yield return null;
+            }
+            hand.SetAwaitingRevealCollect(false);
+            hand.SetPackOpenMovementLocked(false);
+            if (products == null) break;
+            if (room != CoopShopCards.Active) yield break;
 
+            // Keep the visible row until the whole pack is committed, including on a slow guest.
+            CoopShopCards.CollectReveal(revealCards[0]);
+            while (room == CoopShopCards.Active && room.RevealBatchPending(products)) yield return null;
+            if (room != CoopShopCards.Active) yield break;
+            if (room.RevealBatchConfirmed(products)) break;
+            if (!room.OwnsOpening(products[0])) yield break;
+        } while (true);
         if (backdrop != null)
         {
             yield return backdrop.FadeTo(0f, RevealBackdropFadeOutDuration);
@@ -333,9 +358,13 @@ public static class PackOpenSequence
             if (card == null)
                 continue;
 
-            card.transform.SetParent(null, true);
-            if (!CoopShopCards.CollectReveal(card))
+            if (products == null)
+            {
+                card.transform.SetParent(null, true);
                 hand.AddRevealedCard(card, flyDuration, hand.PickupFlightArcHeight);
+            }
+            else if (room == CoopShopCards.Active)
+                room.FinishRevealCard(products[i], hand, flyDuration, false);
             yield return new WaitForSeconds(flyDuration * 0.12f);
         }
 

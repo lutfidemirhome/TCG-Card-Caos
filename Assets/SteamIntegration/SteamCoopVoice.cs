@@ -51,6 +51,7 @@ internal sealed class SteamCoopVoice : IDisposable
 
     public void Tick(bool enabled)
     {
+        enabled &= !GameAudioSettings.SilentQa;
         bool talk = enabled && Application.isFocused && !GamePause.IsPaused && Input.GetKey(KeyCode.V);
         if (talk && !recording) { SteamUser.StartVoiceRecording(); recording = true; draining = false; }
         if (!talk && recording) StopMic();

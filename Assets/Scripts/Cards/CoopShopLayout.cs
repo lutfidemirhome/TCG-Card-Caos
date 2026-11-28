@@ -18,7 +18,7 @@ internal sealed class CoopShopLayout
     readonly Dictionary<WorldBoosterPack, Guid[]> packKeys = new Dictionary<WorldBoosterPack, Guid[]>();
     readonly Dictionary<Guid, Guid[]> products = new Dictionary<Guid, Guid[]>();
     readonly Dictionary<Guid, WorldBoosterPack> packs = new Dictionary<Guid, WorldBoosterPack>();
-    readonly Dictionary<WorldCard, Guid> previews = new Dictionary<WorldCard, Guid>();
+    readonly Dictionary<Guid, WorldCard> previews = new Dictionary<Guid, WorldCard>();
 
     public CoopShopLayout()
     {
@@ -104,6 +104,9 @@ internal sealed class CoopShopLayout
         public bool IsRegular => regular != null;
         public bool Accepts(WorldCard card) => card && (regular ? !card.UsesPsaSlab : psa.AcceptsPsaCard(card));
         public bool CanPlace(WorldCard card) => Accepts(card) && (regular ? regular.IsEmpty : psa.IsEmpty);
+        public bool CorrectFor(WorldCard card) => regular ? regular.GetComponentInParent<CardShelf>().IsCorrectPlacement(card, regular) : psa.IsCorrectPlacement(card);
+        public bool CanAutoshelve(WorldCard card) => CorrectFor(card) &&
+            (regular || psa.GetComponentInParent<PsaCabinet>() is PsaCabinet cabinet && !cabinet.ContainsSkillPrint(card));
 
         public void Place(WorldCard card, bool restoring)
         {
@@ -131,19 +134,20 @@ internal sealed class CoopShopLayout
     public void BindReveal(WorldBoosterPack pack, int index, WorldCard preview)
     {
         if (packKeys.TryGetValue(pack, out var keys) && index >= 0 && index < keys.Length)
-            previews[preview] = keys[index];
+            previews[keys[index]] = preview;
     }
 
-    public bool ConsumePreview(WorldCard preview, out Guid id)
+    public bool TryGetPreviewId(WorldCard preview, out Guid id)
     {
-        if (!previews.TryGetValue(preview, out id)) return false;
-        previews.Remove(preview);
-        preview.gameObject.SetActive(false);
-        UnityEngine.Object.Destroy(preview.gameObject);
-        return true;
+        foreach (var pair in previews)
+            if (pair.Value == preview) { id = pair.Key; return true; }
+        id = default;
+        return false;
     }
 
-    public void DiscardPreview(WorldCard preview) => previews.Remove(preview);
+    public bool HasPreview(Guid id) => previews.ContainsKey(id);
+    public bool TakePreview(Guid id, out WorldCard card) => previews.Remove(id, out card);
+    public void DiscardPreview(Guid id) => previews.Remove(id);
 
     public bool SourcePack(Guid id, out Guid pack) => sourcePacks.TryGetValue(id, out pack);
     public bool CanRestorePlacement(Guid cardId, Guid slotId)
@@ -176,7 +180,9 @@ internal sealed class CoopShopLayout
     {
         if (Cards.TryGetValue(id, out var card)) return card;
         if (!packContents.TryGetValue(id, out var definition) || !definition) return null;
-        card = CardFactory.CreateWorldCard(position, Quaternion.identity, definition, 0);
+        // The opener already has this exact card on screen. Other peers materialize their own copy.
+        if (!previews.TryGetValue(id, out card) || !card)
+            card = CardFactory.CreateWorldCard(position, Quaternion.identity, definition, 0);
         PersistentId.GetOrCreate(card.gameObject).AssignExisting(id.ToString("N"));
         AddCard(id, card);
         return card;

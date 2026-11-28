@@ -62,14 +62,16 @@ public sealed class ShopDogArea : MonoBehaviour
             if (_dog) _dog.SetActive(false);
             return;
         }
+        EnsureNavigation();
+        if (IsReady && _dog) _dog.SetActive(true);
+    }
+
+    public void EnsureNavigation()
+    {
         if (!_started)
         {
             _started = true;
             _routine = StartCoroutine(Prepare());
-        }
-        else if (IsReady && _dog)
-        {
-            _dog.SetActive(true);
         }
     }
 
@@ -107,14 +109,10 @@ public sealed class ShopDogArea : MonoBehaviour
         // One bounded physics query, then small batches. Cards are excluded in the
         // query itself, so their thousands of colliders never enter this work list.
         int worldCardLayer = LayerMask.NameToLayer("WorldCard");
-        int mask = Physics.DefaultRaycastLayers;
+        int mask = CoopActorCollision.EnvironmentMask(Physics.DefaultRaycastLayers);
         if (worldCardLayer >= 0) mask &= ~(1 << worldCardLayer);
         Collider[] colliders = Physics.OverlapBox(navigationBounds.center, navigationBounds.extents,
             Quaternion.identity, mask, QueryTriggerInteraction.Ignore);
-        var explicitFloors = new HashSet<Collider>();
-        if (additionalWalkableSurfaces != null)
-            foreach (Collider floor in additionalWalkableSurfaces)
-                if (floor) explicitFloors.Add(floor);
 
         var budget = System.Diagnostics.Stopwatch.StartNew();
         for (int i = 0; i < colliders.Length; i++)
@@ -122,7 +120,7 @@ public sealed class ShopDogArea : MonoBehaviour
             Collider collider = colliders[i];
             if (ShouldInclude(collider))
             {
-                bool walkable = explicitFloors.Contains(collider) || IsWalkableRoot(collider.transform);
+                bool walkable = IsFootSupport(collider);
                 if (TryCreateSource(collider, walkable ? 0 : 1, out NavMeshBuildSource source))
                     _sources.Add(source);
             }
@@ -197,7 +195,8 @@ public sealed class ShopDogArea : MonoBehaviour
         agent.autoRepath = false;
         agent.autoTraverseOffMeshLink = false;
         agent.updateUpAxis = false;
-        agent.obstacleAvoidanceType = ObstacleAvoidanceType.LowQualityObstacleAvoidance;
+        if (CoopSession.InShop) CoopActorCollision.ConfigureAgent(agent);
+        else agent.obstacleAvoidanceType = ObstacleAvoidanceType.LowQualityObstacleAvoidance;
         ShopDogController controller = _dog.GetComponent<ShopDogController>();
         _dog.SetActive(true);
         if (!agent.isOnNavMesh || !agent.Warp(start))
@@ -227,6 +226,7 @@ public sealed class ShopDogArea : MonoBehaviour
         _visualPivot = new GameObject("Ground Alignment").transform;
         _visualPivot.SetParent(_dog.transform, false);
         GameObject visual = Instantiate(dogPrefab, _visualPivot);
+        if (CoopSession.InShop) CoopActorCollision.ConfigureVisual(visual);
         visual.name = "Dog Visual";
         visual.transform.localPosition = Vector3.zero;
         visual.transform.localRotation = Quaternion.identity;
@@ -263,6 +263,12 @@ public sealed class ShopDogArea : MonoBehaviour
             && !collider.GetComponentInParent<CardShelfSlot>()
             && !collider.GetComponentInParent<PsaCabinetSlot>()
             && !collider.transform.IsChildOf(transform);
+    }
+
+    internal bool IsFootSupport(Collider surface)
+    {
+        return surface && ((additionalWalkableSurfaces != null && Array.IndexOf(additionalWalkableSurfaces, surface) >= 0)
+            || IsWalkableRoot(surface.transform));
     }
 
     bool IsWalkableRoot(Transform item)
@@ -320,6 +326,12 @@ public sealed class ShopDogArea : MonoBehaviour
         }
         else return false;
         return true;
+    }
+
+    public bool TryApproach(Vector3 target, float radius, out Vector3 point)
+    {
+        target.y = target.y >= upstairsHeight - .35f ? upstairsHeight : groundHeight;
+        return TrySampleFloor(target, radius, out point);
     }
 
     bool TrySampleFloor(Vector3 point, float radius, out Vector3 result)

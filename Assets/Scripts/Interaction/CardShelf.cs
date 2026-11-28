@@ -573,7 +573,7 @@ public class CardShelf : MonoBehaviour, IInteractable
     {
         if (hand == null || !card || !card.IsHeld || hand.IsHandInputLocked
             || !TryFindSkillSlot(card, rowIndex, out CardShelfSlot slot)) return false;
-        if (CoopShopCards.Controls(card)) return CoopShopCards.Active.RequestShelf(card, slot);
+        if (CoopShopCards.Controls(card)) return CoopShopCards.Active.RequestShelf(card, slot, autoshelving: true);
         if (!hand.TryTakeHeldCardForSkill(card)) return false;
         // Occupy immediately, just like manual placement, so successive flights cannot share a slot.
         slot.Occupy(card);

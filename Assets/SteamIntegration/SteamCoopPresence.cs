@@ -10,24 +10,51 @@ internal sealed class SteamCoopPresence : IDisposable
 {
     const int Channel = 31;
     const float SendInterval = 0.1f;
+    const string RunKey = "tcg_running";
 
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
     struct Pose
     {
         public ulong Room, Actor;
         public uint Sequence;
+        public byte Appearance;
         public float X, Y, Z, Yaw;
 
         public bool Valid => Mathf.Abs(X) < 10000 && Mathf.Abs(Y) < 10000 && Mathf.Abs(Z) < 10000 &&
-            Yaw >= 0 && Yaw <= 360;
+            Yaw >= 0 && Yaw <= 360 && CoopAppearance.Valid(Appearance);
     }
 
     sealed class Remote
     {
         public GameObject Body;
         public Pose Target;
-        public TMPro.TextMeshPro Label;
-        public Renderer Renderer;
+        public CoopAvatarView View;
+        Vector3 fromPosition;
+        Quaternion fromRotation;
+        float started;
+
+        public void Receive(Pose pose, float now, bool first)
+        {
+            Transform body = Body.transform;
+            Vector3 next = Position(pose);
+            if (first || (next - body.position).sqrMagnitude > 16f)
+                body.SetPositionAndRotation(next, Quaternion.Euler(0, pose.Yaw, 0));
+            else
+                Render(now);
+            fromPosition = body.position;
+            fromRotation = body.rotation;
+            started = now;
+            Target = pose;
+        }
+
+        public void Render(float now)
+        {
+            // Traverse each network sample at a steady pace; allow a short margin
+            // for packet jitter. Lerp/Slerp hold the last pose if packets stop.
+            float progress = (now - started) / (SendInterval * 1.2f);
+            Body.transform.SetPositionAndRotation(Vector3.Lerp(fromPosition, Position(Target), progress),
+                Quaternion.Slerp(fromRotation, Quaternion.Euler(0, Target.Yaw, 0), progress));
+        }
     }
 
     static readonly int PoseSize = Marshal.SizeOf<Pose>();
@@ -41,8 +68,8 @@ internal sealed class SteamCoopPresence : IDisposable
     uint sequence;
     float nextSend;
     FirstPersonController player;
-    Material avatarMaterial;
-    readonly MaterialPropertyBlock tint = new MaterialPropertyBlock();
+    ulong runRoom;
+    bool localRun;
     readonly List<ulong> roster = new List<ulong>();
 
     public SteamCoopPresence(SteamRoomAdmission admission, Func<bool> acceptsCode)
@@ -74,7 +101,11 @@ internal sealed class SteamCoopPresence : IDisposable
         allowed.Clear();
         foreach (ulong id in peers) allowed.Add(id);
         roster.Clear(); roster.AddRange(peers);
-        foreach (var pair in avatars) Tint(pair.Key, pair.Value);
+        foreach (var pair in avatars)
+        {
+            Tint(pair.Key, pair.Value);
+            if (runRoom != 0) RefreshRun(runRoom, pair.Key, pair.Value);
+        }
     }
 
     public void Tick(ulong room)
@@ -82,12 +113,19 @@ internal sealed class SteamCoopPresence : IDisposable
         if (!GameScenes.IsActiveGameScene() || !CardInstancedRenderManager.IsGameplayReady) return;
         if (!player) player = UnityEngine.Object.FindAnyObjectByType<FirstPersonController>();
         if (!player) return;
+        if (room != runRoom || player.IsRunning != localRun)
+        {
+            runRoom = room;
+            localRun = player.IsRunning;
+            // Optional member metadata lets older clients keep reading the original pose packet.
+            SteamMatchmaking.SetLobbyMemberData(new CSteamID(room), RunKey, localRun ? "1" : "0");
+        }
         float now = Time.unscaledTime;
         if (now >= nextSend)
         {
             nextSend = now + SendInterval;
             Vector3 p = player.transform.position;
-            var pose = new Pose { Room = room, Actor = local, Sequence = ++sequence, X = p.x, Y = p.y, Z = p.z, Yaw = player.transform.eulerAngles.y };
+            var pose = new Pose { Room = room, Actor = local, Sequence = ++sequence, Appearance = CoopAppearance.Selected, X = p.x, Y = p.y, Z = p.z, Yaw = player.transform.eulerAngles.y };
             if (local == host) Broadcast(pose);
             else Send(host, pose);
         }
@@ -104,72 +142,41 @@ internal sealed class SteamCoopPresence : IDisposable
                 var pose = Marshal.PtrToStructure<Pose>(msg.m_pData);
                 if (pose.Room != room || pose.Actor == local || !allowed.Contains(pose.Actor) || !pose.Valid) continue;
                 if (local == host && pose.Actor != sender) continue;
-                if (!avatars.TryGetValue(pose.Actor, out Remote avatar))
+                bool first = !avatars.TryGetValue(pose.Actor, out Remote avatar);
+                if (first)
                 {
-                    avatar = new Remote { Body = MakeAvatar(pose.Actor), Target = pose };
-                    avatar.Renderer = avatar.Body.GetComponentInChildren<MeshRenderer>();
-                    var labelObject = new GameObject("Player name");
-                    labelObject.transform.SetParent(avatar.Body.transform, false);
-                    labelObject.transform.localPosition = Vector3.up * (player.GetComponent<CharacterController>().center.y + player.GetComponent<CharacterController>().height * .5f + .18f);
-                    avatar.Label = labelObject.AddComponent<TMPro.TextMeshPro>();
-                    avatar.Label.richText = false;
-                    avatar.Label.fontSize = 2;
-                    avatar.Label.alignment = TMPro.TextAlignmentOptions.Center;
-                    avatar.Label.rectTransform.sizeDelta = new Vector2(3f, .45f);
-                    avatar.Label.text = SteamFriends.GetFriendPersonaName(new CSteamID(pose.Actor));
-                    Tint(pose.Actor, avatar);
+                    avatar = new Remote { Body = new GameObject("Co-op player " + pose.Actor) };
+                    avatar.View = avatar.Body.AddComponent<CoopAvatarView>();
+                    avatar.View.WalkingSpeed = player.WalkingSpeed;
                     avatars.Add(pose.Actor, avatar);
-                    avatar.Body.transform.position = Position(pose);
+                    RefreshRun(room, pose.Actor, avatar);
                 }
                 else if (unchecked((int)(pose.Sequence - avatar.Target.Sequence)) <= 0) continue;
-                avatar.Target = pose;
+                avatar.Receive(pose, now, first);
+                if (avatar.View.Appearance != pose.Appearance)
+                {
+                    var controller = player.GetComponent<CharacterController>();
+                    avatar.View.Configure(pose.Appearance, controller.center.y - controller.height * .5f);
+                    Tint(pose.Actor, avatar);
+                }
                 if (local == host) Broadcast(pose);
             }
             finally { SteamNetworkingMessage_t.Release(ptr); }
         }
-        float blend = 1 - Mathf.Exp(-18f * Time.unscaledDeltaTime);
-        foreach (Remote remote in avatars.Values)
-        {
-            Transform t = remote.Body.transform;
-            var camera = Camera.main;
-            remote.Label.enabled = camera && (t.position - player.transform.position).sqrMagnitude < 36f;
-            if (remote.Label.enabled) remote.Label.transform.rotation = camera.transform.rotation;
-            t.SetPositionAndRotation(Vector3.Lerp(t.position, Position(remote.Target), blend),
-                Quaternion.Slerp(t.rotation, Quaternion.Euler(0, remote.Target.Yaw, 0), blend));
-        }
+        foreach (Remote remote in avatars.Values) remote.Render(now);
     }
 
     static Vector3 Position(Pose pose) => new Vector3(pose.X, pose.Y, pose.Z);
 
+    static void RefreshRun(ulong room, ulong id, Remote remote)
+    {
+        remote.View.RunEnabled = SteamMatchmaking.GetLobbyMemberData(new CSteamID(room), new CSteamID(id), RunKey) == "1";
+    }
+
     void Tint(ulong id, Remote remote)
     {
         Color color = CoopPlayerColors.For(id, roster);
-        tint.SetColor("_BaseColor", color);
-        tint.SetColor("_Color", color);
-        remote.Renderer.SetPropertyBlock(tint);
-        remote.Label.color = color;
-    }
-
-    GameObject MakeAvatar(ulong id)
-    {
-        var root = new GameObject("Co-op player " + id);
-        var body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-        body.transform.SetParent(root.transform, false);
-        var controller = player.GetComponent<CharacterController>();
-        float h = controller.height;
-        body.transform.localPosition = controller.center;
-        body.transform.localScale = new Vector3(controller.radius * 2, h / 2, controller.radius * 2);
-        var collider = body.GetComponent<Collider>();
-        collider.enabled = false;
-        UnityEngine.Object.Destroy(collider);
-        if (!avatarMaterial)
-        {
-            var shader = Shader.Find("Universal Render Pipeline/Lit");
-            avatarMaterial = shader ? new Material(shader) : new Material(body.GetComponent<Renderer>().sharedMaterial);
-            avatarMaterial.color = new Color(0.18f, 0.72f, 0.86f);
-        }
-        body.GetComponent<Renderer>().sharedMaterial = avatarMaterial;
-        return root;
+        remote.View.SetPlayerName(SteamFriends.GetFriendPersonaName(new CSteamID(id)), color, id);
     }
 
     void Broadcast(Pose pose)
@@ -205,10 +212,9 @@ internal sealed class SteamCoopPresence : IDisposable
         foreach (ulong peer in allowed) RemovePeer(peer);
         allowed.Clear();
         player = null;
+        runRoom = 0;
         sequence = 0;
         nextSend = 0;
-        if (avatarMaterial) UnityEngine.Object.Destroy(avatarMaterial);
-        avatarMaterial = null;
     }
 
     public void Dispose()

@@ -1,0 +1,104 @@
+<#
+.SYNOPSIS
+Runs shop regressions in isolated, muted Windows players. Build the player with Tools/Co-op QA in Unity first.
+.EXAMPLE
+./Tools/Test-CoopShop.ps1 -Cases store,pressure
+#>
+[CmdletBinding()]
+param(
+    [ValidateSet('store','pressure','crash-before','crash-ack','crash-after','crash-psa')]
+    [string[]]$Cases = @('store','pressure','crash-before','crash-ack','crash-after','crash-psa')
+)
+$ErrorActionPreference = 'Stop'
+$player = Get-Item -LiteralPath (Join-Path $env:TEMP 'TCGCoopShopQA/player/CoopShopQA.exe')
+$launcher = Join-Path $PSScriptRoot 'Start-MutedUnityQA.ps1'
+$guard = Join-Path $player.DirectoryName 'MutedUnityQA.exe'
+$results = Join-Path (Split-Path $PSScriptRoot) 'Library/CoopShopQA'
+$run = Join-Path $results ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8))
+$null = [IO.Directory]::CreateDirectory($run)
+
+function Start-Peer($number, $scenario, $folder) {
+    $arguments = @('-force-d3d11', '-screen-width', '800', '-screen-height', '450',
+        '-coop-qa-case', $scenario, '-coop-qa-dir', $folder, '-coop-qa-peer', "$number",
+        '-logFile', (Join-Path $folder "$scenario-$number.log"))
+    & $launcher -QAPlayer $player.FullName -ProofDirectory $folder -PlayerArguments $arguments -PassThru
+}
+
+function Stop-OwnedPeer($process, $folder) {
+    if ($process.HasExited) { return }
+    $instance = Get-CimInstance Win32_Process -Filter "ProcessId=$($process.Id)"
+    if (!$instance -and $process.HasExited) { return }
+    if ($instance.ExecutablePath -ine $guard -or !$instance.CommandLine.Contains($folder) -or
+        !$instance.CommandLine.Contains('-coop-qa-case')) {
+        throw "Unexpected process with PID $($process.Id)."
+    }
+    $process.Kill()
+    if (!$process.WaitForExit(10000)) { throw "Could not stop QA PID $($process.Id)." }
+}
+
+function Assert-Peers($folder, $numbers) {
+    $failure = Get-ChildItem -LiteralPath $folder -Filter 'fail-*' | Select-Object -First 1
+    if ($failure) { throw [IO.File]::ReadAllText($failure.FullName) }
+    foreach ($number in $numbers) {
+        if (!(Test-Path -LiteralPath (Join-Path $folder "pass-$number"))) {
+            throw "Missing completion marker for player $number in $folder."
+        }
+    }
+}
+
+$failed = @()
+foreach ($scenario in ($Cases | Select-Object -Unique)) {
+    $folder = [IO.Directory]::CreateDirectory((Join-Path $run $scenario)).FullName
+    $processes = @()
+    $numbers = if ($scenario -eq 'store') { 1 } else { 1..4 }
+    $saveLock = $null
+    $ownsSaveLock = $false
+    try {
+        if ($scenario -eq 'store') {
+            $saveLock = [Threading.Mutex]::new($false, 'Local\OddForge-CoopShopQA-Store')
+            try { $ownsSaveLock = $saveLock.WaitOne(0) }
+            catch [Threading.AbandonedMutexException] { $ownsSaveLock = $true }
+            if (!$ownsSaveLock) { throw 'Another shop test is using the isolated solo save.' }
+        }
+        foreach ($number in $numbers) { $processes += Start-Peer $number $scenario $folder }
+        $seconds = if ($scenario -eq 'store') { 1800 } else { 240 }
+        $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
+        $terminated = $false
+        while (@($processes | Where-Object { !$_.HasExited }).Count -gt 0) {
+            Assert-Peers $folder @()
+            if ([DateTime]::UtcNow -ge $deadline) { throw "Timed out in $scenario." }
+            if (!$terminated -and $scenario.StartsWith('crash') -and (Test-Path -LiteralPath "$folder/kill-ready")) {
+                if ([int](Get-Content -LiteralPath "$folder/host-pid") -ne $processes[0].Id) { throw 'Host PID mismatch.' }
+                Stop-OwnedPeer $processes[0] $folder
+                Set-Content -LiteralPath "$folder/windows-termination" -Value "PID $($processes[0].Id) stopped at $scenario"
+                $terminated = $true
+            }
+            Start-Sleep -Milliseconds 140
+        }
+        if ($scenario.StartsWith('crash')) {
+            if (!$terminated) { throw 'Host did not reach the requested termination point.' }
+            Assert-Peers $folder (2..4)
+            $recovery = Start-Peer 1 ($scenario.Replace('crash','recover')) $folder
+            $processes += $recovery
+            if (!$recovery.WaitForExit(90000)) { throw 'Recovery timed out.' }
+        }
+        Assert-Peers $folder $numbers
+        [IO.File]::WriteAllText("$folder/result", 'PASS')
+        Write-Output "PASS $scenario"
+    }
+    catch {
+        $failed += $scenario
+        [IO.File]::WriteAllText("$folder/result", "FAIL $_")
+        Write-Warning "$scenario failed. $_"
+    }
+    finally {
+        foreach ($process in $processes) {
+            Stop-OwnedPeer $process $folder
+            $process.Dispose()
+        }
+        if ($ownsSaveLock) { $saveLock.ReleaseMutex() }
+        if ($saveLock) { $saveLock.Dispose() }
+    }
+}
+Write-Output "Reports: $run"
+if ($failed.Count) { throw "Failed shop regressions: $($failed -join ', ')" }

@@ -20,7 +20,9 @@ public class CoopShopCardTests
     public void SetUp()
     {
         delivered.Clear();
+        session = null;
         root = new GameObject("Co-op fixture");
+        if (!UnityEngine.Object.FindAnyObjectByType<AudioListener>()) root.AddComponent<AudioListener>();
         hand = PlayerCardHand.Instance;
         if (!hand) hand = root.AddComponent<PlayerCardHand>();
         var shelf = root.AddComponent<CardShelf>();
@@ -105,6 +107,99 @@ public class CoopShopCardTests
     }
 
     static Guid Id(WorldCard card) => Guid.Parse(PersistentId.Resolve(card));
+
+    [UnityEngine.TestTools.UnityTest]
+    public System.Collections.IEnumerator RemotePickupMovesFromFloorToGripAndAnInterruptedPickupStaysOnTheFloor()
+    {
+        StartSession(Guest);
+        Vector3 source = first.transform.position;
+        var pickup = new CoopCardMessage { Card = Id(first), Actor = Host, Action = CoopCardAction.Held, Revision = 1 };
+        CardInteractionFocus.SetFocusedCard(second);
+        session.Receive(Host, pickup);
+        Assert.That(first.IsFlyingToHand && first.transform.position == source);
+        Assert.That(CardInteractionFocus.FocusedCard, Is.SameAs(second));
+        yield return new WaitForSeconds(.15f);
+        Assert.That(first.IsFlyingToHand && Vector3.Distance(first.transform.position, source) > .01f);
+        yield return new WaitForSeconds(.4f);
+        var anchor = first.GetComponentInParent<CoopHeldAnchor>();
+        Assert.That(first.IsHeld && anchor);
+        Assert.That(Vector3.Distance(first.transform.position, anchor.transform.position), Is.LessThan(.01f));
+        pickup.Card = Id(second);
+        pickup.Revision++;
+        session.Receive(Host, pickup);
+        Assert.That(second.IsFlyingToHand);
+        var floor = new Vector3(2f, .03f, 1f);
+        session.Receive(Host, new CoopCardMessage { Card = Id(second), Action = CoopCardAction.Ground,
+            Revision = 3, Position = floor, Rotation = Quaternion.identity });
+        yield return new WaitForSeconds(.5f);
+        Assert.That(second.IsInHand, Is.False);
+        Assert.That(Vector3.Distance(second.transform.position, floor), Is.LessThan(.02f));
+    }
+
+    [Test]
+    public void LateJoinRestoresHeldCardAndClaimedPackBeforeAcceptingLiveInteractions()
+    {
+        var packObject = new GameObject("Late join pack");
+        packObject.transform.SetParent(root.transform, false);
+        var pack = fixturePack = packObject.AddComponent<WorldBoosterPack>();
+        pack.Initialize(null, preRolledContents: CardCatalog.All.Take(CardDimensions.CardsPerBoosterPack).ToArray());
+        StartSession(Guest);
+        Assert.That(session.PickupPack(pack), Is.True);
+        var packId = delivered.Single(m => m.Action == CoopCardAction.Take).Card;
+        session.Dispose();
+        StartSession(Guest, synchronized: false);
+        session.Receive(Host, new CoopCardMessage { Action = CoopCardAction.Progress, Revision = 3 });
+        session.Receive(Host, new CoopCardMessage { Card = Id(first), Action = CoopCardAction.Held, Actor = Host, Revision = 1 });
+        session.Receive(Host, new CoopCardMessage { Card = packId, Action = CoopCardAction.Held, Actor = Host, Revision = 2 });
+        Assert.That(session.ReadyForInteraction, Is.False);
+        Assert.That(first.IsHeld && pack.IsHeld && !hand.HasHeldPack);
+        session.Receive(Host, new CoopCardMessage { Card = packId, Action = CoopCardAction.PackClaimed, Actor = Host, Revision = 3 });
+        Assert.That(session.ReadyForInteraction, Is.True);
+        Assert.That(hand.IsOpeningPack || session.OpenPack(pack, hand), Is.False);
+        session.Receive(Host, new CoopCardMessage { Card = packId, Action = CoopCardAction.PackReleased, Revision = 4 });
+        session.Receive(Host, new CoopCardMessage { Card = packId, Action = CoopCardAction.Ground, Revision = 5, Rotation = Quaternion.identity });
+        Assert.That(pack.IsInHand, Is.False);
+        Assert.That(session.PickupPack(pack), Is.True);
+    }
+
+    [Test]
+    public void HoveredAndHeldCopiesShareTheFullResolutionCardArtRequest()
+    {
+        StartSession(Host);
+        var art = first.Definition.FrontTexture;
+        Assert.That(art, Is.SameAs(second.Definition.FrontTexture));
+        Assert.That(art && art.streamingMipmaps && art.mipmapCount > 1, Is.True);
+
+        int original = art.requestedMipmapLevel;
+        art.ClearRequestedMipmapLevel();
+        int automatic = art.requestedMipmapLevel;
+        try
+        {
+            art.requestedMipmapLevel = 1;
+            first.SetInteractionHighlight(true);
+            Assert.That(art.requestedMipmapLevel, Is.Zero);
+            Assert.That(hand.TryPickup(second), Is.True);
+            Assert.That(second.IsInHand, Is.True);
+            first.SetInteractionHighlight(false);
+            Assert.That(art.requestedMipmapLevel, Is.Zero);
+
+            // Unity may report mip zero both for automatic selection and an explicit request.
+            // A distinct value makes it observable which release actually clears the request.
+            first.SetInteractionHighlight(true);
+            art.requestedMipmapLevel = 1;
+            first.SetInteractionHighlight(false);
+            Assert.That(art.requestedMipmapLevel, Is.EqualTo(1), "The held copy still owns the request.");
+            second.gameObject.SetActive(false);
+            Assert.That(art.requestedMipmapLevel, Is.EqualTo(automatic), "The final owner releases the override.");
+        }
+        finally
+        {
+            first.SetInteractionHighlight(false);
+            second.gameObject.SetActive(false);
+            art.ClearRequestedMipmapLevel();
+            if (original != automatic) art.requestedMipmapLevel = original;
+        }
+    }
 
     [Test]
     public void RefreshingRegularCardArtRepairsAnEmptyMaterialArrayAfterScriptReload()
@@ -273,7 +368,7 @@ public class CoopShopCardTests
         Assert.That(delivered.Last().Action, Is.EqualTo(CoopCardAction.Denied));
         take.Card = Id(second);
         session.Receive(Guest, take);
-        Assert.That(second.IsHeld, Is.True);
+        Assert.That(second.IsFlyingToHand, Is.True);
         Assert.That(hand.SelectedHeldCard, Is.SameAs(first));
 
         Assert.That(slot.GetComponentInParent<CardShelf>().IsCorrectPlacement(first, slot), Is.True);
@@ -286,8 +381,25 @@ public class CoopShopCardTests
             Card = guestCard.Card, Revision = guestCard.Revision, Slot = shelf.Slot });
         Assert.That(delivered.Last().Action, Is.EqualTo(CoopCardAction.Denied));
         Assert.That(slot.OccupiedCard, Is.SameAs(first));
-        Assert.That(second.IsHeld, Is.True);
+        Assert.That(second.IsInHand, Is.True);
     }
+
+#if UNITY_EDITOR || TCG_COOP_SIMULATION
+    [Test]
+    public void BotLeavesTheCardOnTheShelfIfAPlayerMovedItFirst()
+    {
+        StartSession(Host);
+        var fetch = typeof(CoopShopCards).GetMethod("BotCanFetch", BindingFlags.NonPublic | BindingFlags.Instance);
+        var action = typeof(CoopShopCards).GetMethod("BotAction", BindingFlags.NonPublic | BindingFlags.Instance);
+        Guid id = Id(first);
+        Assert.That(fetch.Invoke(session, new object[] { id }), Is.EqualTo(true));
+        Assert.That(hand.TryPickup(first), Is.True);
+        Assert.That(session.RequestShelf(first, slot), Is.True);
+        Assert.That(fetch.Invoke(session, new object[] { id }), Is.EqualTo(false));
+        Assert.That(action.Invoke(session, new object[] { Guest, CoopCardAction.Take, id, Guid.Empty }), Is.EqualTo(false));
+        Assert.That(slot.OccupiedCard, Is.SameAs(first));
+    }
+#endif
 
     [Test]
     public void AClaimedPackCanOnlyBeReleasedByItsOpener()
@@ -327,8 +439,8 @@ public class CoopShopCardTests
         Assert.That(delivered.Count(m => m.Action == CoopCardAction.PackReleased), Is.EqualTo(1));
     }
 
-    [Test]
-    public void GuestOpensPackWhenRetryDenialArrivesBeforeApproval()
+    [UnityEngine.TestTools.UnityTest]
+    public System.Collections.IEnumerator GuestOpensPackWhenRetryDenialArrivesBeforeApproval()
     {
         var camera = new GameObject("Pack camera", typeof(Camera));
         camera.transform.SetParent(root.transform, false);
@@ -344,6 +456,9 @@ public class CoopShopCardTests
         held.Actor = Guest;
         held.Revision = 1;
         session.Receive(Host, held);
+        Assert.That(pack.State, Is.EqualTo(WorldBoosterPack.PackState.FlyingToHand));
+        yield return new WaitForSeconds(.65f);
+        Assert.That(pack.IsHeld, Is.True);
         Assert.That(hand.TryOpenHeldPackFromInput(), Is.True);
         var reply = delivered.Single(m => m.Action == CoopCardAction.OpenPack);
         reply.Action = CoopCardAction.Denied;
@@ -370,12 +485,174 @@ public class CoopShopCardTests
         var roster = new List<ulong> { Host, Guest };
         session = new CoopShopCards(Host, Host, roster, (_, m) => delivered.Add(m), _ => root.transform);
         session.Receive(Guest, request);
-        Assert.That(pack.IsHeld, Is.True);
+        Assert.That(pack.State, Is.EqualTo(WorldBoosterPack.PackState.FlyingToHand));
         roster.Remove(Guest);
         session.Tick();
         Assert.That(pack.IsInHand, Is.False);
         Assert.That(session.PickupPack(pack), Is.True);
         Assert.That(hand.HasHeldPack, Is.True);
+    }
+
+    [UnityEngine.TestTools.UnityTest]
+    public System.Collections.IEnumerator SinglePlayerCollectsTheVisiblePackRowIntoTheHand()
+        => CollectVisiblePackRow(0);
+
+    [UnityEngine.TestTools.UnityTest]
+    public System.Collections.IEnumerator HostCollectsTheVisiblePackRowIntoTheHand()
+        => CollectVisiblePackRow(Host);
+
+    [UnityEngine.TestTools.UnityTest]
+    public System.Collections.IEnumerator GuestCollectsTheVisiblePackRowWithADelayedRepeatedHostReply()
+        => CollectVisiblePackRow(Guest);
+
+    [UnityEngine.TestTools.UnityTest]
+    public System.Collections.IEnumerator HostCanFillTheLastFiveSlotsExactlyOnce()
+        => CollectVisiblePackRow(Host, true);
+
+    [UnityEngine.TestTools.UnityTest]
+    public System.Collections.IEnumerator GuestCanFillTheLastFiveSlotsAfterRepeatedCollectAndApproval()
+        => CollectVisiblePackRow(Guest, true);
+
+    System.Collections.IEnumerator CollectVisiblePackRow(ulong local, bool checkCapacity = false)
+    {
+        var camera = new GameObject("Pack collection camera", typeof(Camera));
+        camera.transform.SetParent(root.transform, false);
+        camera.transform.localPosition = Vector3.up * 1.6f;
+        camera.tag = "MainCamera";
+        var packObject = new GameObject("Pack collection fixture");
+        packObject.transform.SetParent(root.transform, false);
+        var pack = fixturePack = packObject.AddComponent<WorldBoosterPack>();
+        int count = CardDimensions.CardsPerBoosterPack;
+        bool japanese = local == Guest;
+        var contents = CardCatalog.All.Where(c => c.IsJapanese == japanese).Take(count).ToArray();
+        pack.Initialize(null, preRolledContents: contents, packSet: japanese ? PackCardSet.Japanese : PackCardSet.English);
+        if (local != 0) StartSession(local);
+
+        WorldCard[] row = Array.Empty<WorldCard>();
+        Guid[] productIds = null;
+        var held = new List<WorldCard>();
+        var fillers = new List<WorldCard>();
+        float originalStep = Time.captureDeltaTime;
+        try
+        {
+            // Sample the authored stagger consistently even on an unattended or unfocused editor.
+            Time.captureDeltaTime = 1f / 60f;
+            if (checkCapacity)
+                for (int i = 0; i < CardDimensions.MaxHandSize - count + 1; i++)
+                {
+                    var filler = CardFactory.CreateWorldCard(Vector3.zero, Quaternion.identity, contents[0], 0);
+                    fillers.Add(filler);
+                    Assert.That(hand.RestoreHeldCard(filler), Is.True);
+                }
+            Assert.That(hand.TryPickupPack(pack), Is.True);
+            if (local == Guest)
+            {
+                var take = delivered.Single(m => m.Action == CoopCardAction.Take);
+                var layout = typeof(CoopShopCards).GetField("layout", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(session);
+                productIds = (Guid[])layout.GetType().GetMethod("Products").Invoke(layout, new object[] { take.Card });
+                take.Action = CoopCardAction.Held;
+                take.Actor = Guest;
+                take.Revision = 1;
+                session.Receive(Host, take);
+            }
+            yield return new WaitForSeconds(.65f);
+            if (checkCapacity)
+            {
+                Assert.That(hand.AvailableSlotsAfterOpeningSelectedPack, Is.EqualTo(count - 1));
+                Assert.That(hand.TryOpenHeldPackFromInput(), Is.False);
+                Assert.That(pack.IsHeld && hand.HasHeldPack, Is.True);
+                Assert.That(delivered.Any(m => m.Action == CoopCardAction.OpenPack), Is.False);
+                var last = fillers[fillers.Count - 1];
+                typeof(PlayerCardHand).GetMethod("RemoveFromHand", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(hand, new object[] { last });
+                fillers.Remove(last);
+                UnityEngine.Object.DestroyImmediate(last.gameObject);
+                Assert.That(hand.AvailableSlotsAfterOpeningSelectedPack, Is.EqualTo(count));
+            }
+            Assert.That(hand.TryOpenHeldPackFromInput(), Is.True);
+            if (local == Guest)
+            {
+                var open = delivered.Single(m => m.Action == CoopCardAction.OpenPack);
+                open.Action = CoopCardAction.PackClaimed;
+                open.Actor = Guest;
+                open.Revision = 2;
+                session.Receive(Host, open);
+            }
+            for (int frame = 0; frame < 600 && !hand.IsAwaitingRevealCollect; frame++) yield return null;
+            Assert.That(hand.IsAwaitingRevealCollect, Is.True);
+            row = camera.GetComponentsInChildren<WorldCard>().Where(c => c.IsPackReveal)
+                .OrderBy(c => c.transform.localPosition.x).ToArray();
+            CollectionAssert.AreEqual(contents, row.Select(c => c.Definition).ToArray());
+            Assert.That(hand.Count, Is.EqualTo(fillers.Count));
+
+            var origins = row.Select(c => c.transform.position).ToArray();
+            var departureFrames = Enumerable.Repeat(-1, count).ToArray();
+            var movedWhileVisible = new bool[count];
+            int replyAt = -1;
+            hand.RequestRevealCollect();
+            for (int frame = 0; frame < 240; frame++)
+            {
+                if (checkCapacity) hand.RequestRevealCollect();
+                yield return null;
+                if (local == Guest)
+                {
+                    var request = delivered.FirstOrDefault(m => m.Action == CoopCardAction.Collect);
+                    if (request.Request != 0 && replyAt < 0)
+                    {
+                        Assert.That(hand.IsPackOpenMovementLocked, Is.False, "Collect releases movement before the host replies");
+                        replyAt = frame + 72;
+                    }
+                    if (frame == replyAt)
+                    {
+                        for (int i = 0; i < count; i++)
+                        {
+                            var grant = new CoopCardMessage { Action = CoopCardAction.Held, Actor = Guest,
+                                Card = productIds[i], Request = request.Request, Revision = (uint)(3 + i),
+                                Position = Vector3.up * .02f, Rotation = Quaternion.identity };
+                            session.Receive(Host, grant);
+                            session.Receive(Host, grant);
+                        }
+                    }
+                }
+                for (int i = 0; i < count; i++)
+                {
+                    var card = row[i];
+                    Assert.That(card && card.gameObject.activeInHierarchy, Is.True, $"Reveal card {i} vanished in transit");
+                    if (!card.IsFlyingToHand) continue;
+                    float distance = Vector3.Distance(origins[i], card.transform.position);
+                    if (departureFrames[i] < 0)
+                    {
+                        departureFrames[i] = frame;
+                        Assert.That(distance, Is.LessThan(.12f), $"Card {i} departed away from its reveal position");
+                    }
+                    if (!movedWhileVisible[i] && distance > .005f)
+                        movedWhileVisible[i] = card.GetComponentsInChildren<MeshRenderer>().Any(r => r.enabled);
+                }
+                if (!hand.IsOpeningPack && row.All(c => c.IsHeld) && (local != Guest || (replyAt >= 0 && frame >= replyAt))) break;
+            }
+            Assert.That(movedWhileVisible, Is.All.True, "Each card must move visibly between its reveal and hand poses");
+            Assert.That(departureFrames.Distinct().Count(), Is.EqualTo(count));
+            Assert.That(departureFrames, Is.Ordered);
+            Assert.That(row.All(c => c.IsHeld), Is.True);
+            Assert.That(hand.IsOpeningPack, Is.False);
+            hand.CopyHeldCards(held);
+            CollectionAssert.AreEquivalent(fillers.Concat(row), held, "Each revealed card must occupy exactly one hand slot");
+            if (checkCapacity) Assert.That(hand.AvailableSlots, Is.Zero);
+            if (local == Guest)
+            {
+                Assert.That(replyAt, Is.GreaterThanOrEqualTo(0));
+                CollectionAssert.AreEqual(productIds, row.Select(Id).ToArray());
+            }
+        }
+        finally
+        {
+            Time.captureDeltaTime = originalStep;
+            hand.CopyHeldCards(held);
+            session?.Dispose();
+            session = null;
+            foreach (var card in held.Concat(row).Concat(fillers).Distinct())
+                if (card) UnityEngine.Object.DestroyImmediate(card.gameObject);
+        }
     }
 
     [Test]
@@ -536,17 +813,79 @@ public class CoopShopCardTests
         var ids = (Guid[])layout.GetType().GetMethod("Products").Invoke(layout, new object[] { held.Card });
         var claim = new CoopCardMessage { Action = CoopCardAction.Collect, Card = ids[0], Request = 3 };
         if (collected) { session.Receive(Guest, claim); session.Receive(Guest, claim); }
-        roster.Remove(Guest);
-        session.Tick();
-        session.Receive(Guest, claim);
         var products = UnityEngine.Object.FindObjectsByType<WorldCard>().Where(c => ids.Contains(Id(c))).ToArray();
         try
         {
+            if (collected)
+            {
+                CollectionAssert.AreEquivalent(ids, products.Select(Id).ToArray());
+                Assert.That(products.All(c => c.IsHeld && c.GetComponentInParent<CoopHeldAnchor>()), Is.True,
+                    "The observer must see the new cards at the opener's grip immediately");
+                Assert.That(hand.Count, Is.Zero);
+            }
+            roster.Remove(Guest);
+            session.Tick();
+            session.Receive(Guest, claim);
+            var afterDisconnect = UnityEngine.Object.FindObjectsByType<WorldCard>().Where(c => ids.Contains(Id(c)));
+            CollectionAssert.AreEquivalent(products, afterDisconnect.ToArray());
             Assert.That(products.Length, Is.EqualTo(collected ? CardDimensions.CardsPerBoosterPack : 0));
             Assert.That(products.All(c => !c.IsInHand), Is.True);
             Assert.That(pack && pack.gameObject.activeSelf && !pack.IsInHand, Is.EqualTo(!collected));
         }
         finally { foreach (var item in products) UnityEngine.Object.DestroyImmediate(item.gameObject); }
+    }
+
+    [TestCase(4, false, false)]
+    [TestCase(5, true, false)]
+    [TestCase(5, false, true)]
+    public void ReloadAcceptsOnlyACompletePackTransaction(int savedCards, bool alsoSavePack, bool expectProducts)
+    {
+        string path = System.IO.Path.Combine(Application.temporaryCachePath, Guid.NewGuid() + ".json");
+        var packObject = new GameObject("Recoverable Japanese pack");
+        packObject.transform.SetParent(root.transform, false);
+        var pack = fixturePack = packObject.AddComponent<WorldBoosterPack>();
+        var original = CardCatalog.All.Where(c => c.IsJapanese).Take(CardDimensions.CardsPerBoosterPack).ToArray();
+        pack.Initialize(null, preRolledContents: original, packSet: PackCardSet.Japanese);
+        StartSession(Guest);
+        Assert.That(session.PickupPack(pack), Is.True);
+        var source = delivered.Single().Card;
+        var layout = typeof(CoopShopCards).GetField("layout", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(session);
+        var products = (Guid[])layout.GetType().GetMethod("Products").Invoke(layout, new object[] { source });
+        session.Dispose();
+        session = null;
+
+        string Snapshot(IEnumerable<Guid> ids)
+        {
+            var items = ids.Select(id => "{\"id\":\"" + id.ToString("N") + "\",\"rotation\":{\"w\":1}}");
+            return "{\"version\":2,\"items\":[" + string.Join(",", items) + "]}";
+        }
+
+        try
+        {
+            System.IO.File.WriteAllText(path + ".bak", Snapshot(new[] { source }));
+            var saved = products.Take(savedCards);
+            System.IO.File.WriteAllText(path, Snapshot(alsoSavePack ? saved.Append(source) : saved));
+            StartSession(Host);
+            Assert.That(session.UseCheckpoint(path, true), Is.True);
+            var restored = UnityEngine.Object.FindObjectsByType<WorldCard>().Where(c => products.Contains(Id(c))).ToArray();
+            CollectionAssert.AreEquivalent(expectProducts ? products : Array.Empty<Guid>(), restored.Select(Id));
+            foreach (var card in restored)
+            {
+                Assert.That(card.Definition, Is.SameAs(original[Array.IndexOf(products, Id(card))]));
+                Assert.That(card.IsInHand, Is.False);
+            }
+            Assert.That(pack && pack.gameObject.activeSelf, Is.EqualTo(!expectProducts));
+            if (!expectProducts) CollectionAssert.AreEqual(original, pack.PeekPreRolledContents());
+        }
+        finally
+        {
+            session?.Dispose();
+            session = null;
+            foreach (var c in UnityEngine.Object.FindObjectsByType<WorldCard>().Where(c => products.Contains(Id(c))))
+                UnityEngine.Object.DestroyImmediate(c.gameObject);
+            System.IO.File.Delete(path);
+            System.IO.File.Delete(path + ".bak");
+        }
     }
 
     [Test]
@@ -661,6 +1000,167 @@ public class CoopShopCardTests
         }
         audio.Read(output);
         Assert.That(output.All(s => s == 0f), Is.True);
+    }
+
+    static SkillSaveRecord SingleRoomPoint() => new SkillSaveRecord {
+        version = 2, completedRows = new[] { "room-a:row:0", "room-b:row:0" }
+    };
+
+    bool previousSkillTestInShop;
+    SkillSaveRecord BeginSkillTest()
+    {
+        var previous = SkillProgress.Capture();
+        previousSkillTestInShop = CoopSession.InShop;
+        typeof(CoopSession).GetProperty(nameof(CoopSession.InShop)).SetValue(null, true);
+        return previous;
+    }
+
+    void RestoreSkillsAfterTest(SkillSaveRecord previous)
+    {
+        session?.Dispose();
+        session = null;
+        try
+        {
+            if (previous != null) SkillProgress.Restore(previous);
+            else typeof(SkillProgress).GetMethod("Reset", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, null);
+        }
+        finally { typeof(CoopSession).GetProperty(nameof(CoopSession.InShop)).SetValue(null, previousSkillTestInShop); }
+    }
+
+    [TestCase(CardSkill.ShelfGuide)]
+    [TestCase(CardSkill.Insight)]
+    [TestCase(CardSkill.Autoshelving)]
+    public void HostSerializesSkillPointAndUseAndLateJoinReceivesTheActiveWindow(CardSkill ability)
+    {
+        int skill = (int)ability;
+        var previous = BeginSkillTest();
+        var guestStream = Guid.NewGuid();
+        try
+        {
+            StartSession(Host);
+            SkillProgress.Restore(SingleRoomPoint());
+            session.Receive(Guest, new CoopCardMessage { Action = CoopCardAction.Sync, Card = guestStream, Request = 1 });
+            var buy = new CoopCardMessage { Action = CoopCardAction.SkillUpgrade, Card = guestStream,
+                Request = 1, PhysicalPose = (byte)skill };
+            session.Receive(Guest, buy);
+            session.Receive(Guest, buy);
+            Assert.That(SkillProgress.Level(skill), Is.EqualTo(1));
+            Assert.That(SkillProgress.Points, Is.Zero);
+            Assert.That(session.RequestSkillUpgrade((int)CardSkill.Sort), Is.False);
+
+            var snapshot = delivered.Last(m => m.Action == CoopCardAction.SkillSnapshot && m.PhysicalPose == skill);
+            var use = buy;
+            use.Action = CoopCardAction.SkillUse;
+            use.Request = 2;
+            use.Revision = snapshot.Revision;
+            session.Receive(Guest, use);
+            var grant = delivered.Single(m => m.Action == CoopCardAction.SkillGrant);
+            int hostUses = 0;
+            Assert.That(session.RequestSkillUse(skill, () => { hostUses++; return 0f; }), Is.False);
+            Assert.That(hostUses, Is.Zero);
+            var result = grant;
+            result.Action = CoopCardAction.SkillResult;
+            result.Position.x = 0f;
+            session.Receive(Guest, result);
+            SkillProgress.Tick(2f);
+            session.Receive(Guest, result);
+            Assert.That(SkillProgress.ActiveTime(skill), Is.EqualTo(SkillCatalog.Effect(skill, 1) - 2f));
+            Assert.That(SkillProgress.Cooldown(skill), Is.EqualTo(SkillCatalog.Cooldown(skill, 1)));
+
+            delivered.Clear();
+            session.Receive(Guest, new CoopCardMessage { Action = CoopCardAction.Sync, Card = Guid.NewGuid(), Request = 1 });
+            var replay = delivered.ToArray();
+            Assert.That(replay.Count(m => m.Action == CoopCardAction.SkillSnapshot), Is.EqualTo(SkillCatalog.Count));
+            session.Dispose();
+            SkillProgress.Restore(null, true);
+            StartSession(Guest, synchronized: false);
+            Assert.That(session.SkillsReady, Is.False);
+            foreach (var m in replay) session.Receive(Host, m);
+            Assert.That(session.SkillsReady, Is.True);
+            Assert.That(SkillProgress.CompletedRows, Is.EqualTo(2));
+            Assert.That(SkillProgress.Level(skill), Is.EqualTo(1));
+            Assert.That(SkillProgress.Points, Is.Zero);
+            Assert.That(SkillProgress.ActiveTime(skill), Is.EqualTo(SkillCatalog.Effect(skill, 1) - 2f));
+            Assert.That(SkillProgress.Cooldown(skill), Is.EqualTo(SkillCatalog.Cooldown(skill, 1)));
+            session.Receive(Host, snapshot);
+            Assert.That(session.RequestSkillUse(skill, () => 0f), Is.False);
+        }
+        finally { RestoreSkillsAfterTest(previous); }
+    }
+
+    [Test]
+    public void GuestRunsOneLocalEffectOnlyAfterTheMatchingHostGrant()
+    {
+        int skill = (int)CardSkill.Sort;
+        var previous = BeginSkillTest();
+        try
+        {
+            StartSession(Host);
+            SkillProgress.Restore(SingleRoomPoint());
+            Assert.That(session.RequestSkillUpgrade(skill), Is.True);
+            session.Receive(Guest, new CoopCardMessage { Action = CoopCardAction.Sync, Card = Guid.NewGuid(), Request = 1 });
+            var replay = delivered.ToArray();
+            session.Dispose();
+            SkillProgress.Restore(null, true);
+            StartSession(Guest, synchronized: false);
+            foreach (var m in replay) session.Receive(Host, m);
+            delivered.Clear();
+            int uses = 0;
+            Assert.That(session.RequestSkillUse(skill, () => { uses++; return 0f; }), Is.True);
+            var grant = delivered.Single(m => m.Action == CoopCardAction.SkillUse);
+            grant.Action = CoopCardAction.SkillGrant;
+            var unrelated = grant;
+            unrelated.Card = Guid.NewGuid();
+            session.Receive(Host, unrelated);
+            session.Receive(Guest, grant);
+            Assert.That(uses, Is.Zero);
+            session.Receive(Host, grant);
+            session.Receive(Host, grant);
+            Assert.That(uses, Is.EqualTo(1));
+            Assert.That(delivered.Count(m => m.Action == CoopCardAction.SkillResult && m.Request == grant.Request), Is.EqualTo(2));
+            grant.Action = CoopCardAction.SkillReply;
+            grant.Position.x = 1f;
+            session.Receive(Host, grant);
+            grant.Action = CoopCardAction.SkillGrant;
+            session.Receive(Host, grant);
+            Assert.That(uses, Is.EqualTo(1));
+        }
+        finally { RestoreSkillsAfterTest(previous); }
+    }
+
+    [Test]
+    public void RoomCheckpointPersistsSharedSkillUpgradeAndTimersWithoutMovingAnyCards()
+    {
+        int skill = (int)CardSkill.Insight;
+        string path = System.IO.Path.Combine(Application.temporaryCachePath, Guid.NewGuid() + ".json");
+        var previous = BeginSkillTest();
+        try
+        {
+            StartSession(Host);
+            SkillProgress.Restore(SingleRoomPoint());
+            Assert.That(session.UseCheckpoint(path, false), Is.True);
+            Assert.That(session.RequestSkillUpgrade(skill), Is.True);
+            Assert.That(session.RequestSkillUse(skill, () => -1f), Is.False);
+            Assert.That(SkillProgress.Cooldown(skill), Is.Zero);
+            Assert.That(session.RequestSkillUse(skill, () => 0f), Is.True);
+            SkillProgress.Tick(3f);
+            Assert.That(session.FlushCheckpoint(), Is.True);
+            session.Dispose();
+            SkillProgress.Restore(null, true);
+            StartSession(Host);
+            Assert.That(session.UseCheckpoint(path, true), Is.True);
+            Assert.That(SkillProgress.Level(skill), Is.EqualTo(1));
+            Assert.That(SkillProgress.Points, Is.Zero);
+            Assert.That(SkillProgress.ActiveTime(skill), Is.EqualTo(SkillCatalog.Effect(skill, 1) - 3f));
+            Assert.That(SkillProgress.Cooldown(skill), Is.EqualTo(SkillCatalog.Cooldown(skill, 1)));
+            Assert.That(session.RequestSkillUse(skill, () => 0f), Is.False);
+        }
+        finally
+        {
+            RestoreSkillsAfterTest(previous);
+            System.IO.File.Delete(path);
+            System.IO.File.Delete(path + ".bak");
+        }
     }
 
     [TearDown]

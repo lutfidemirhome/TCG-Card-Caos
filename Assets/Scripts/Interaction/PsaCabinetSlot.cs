@@ -870,7 +870,7 @@ public class PsaCabinetSlot : MonoBehaviour, IInteractable
     {
         if (!hand || !card || !card.IsHeld || hand.IsHandInputLocked
             || !CanPlaceHeldCard(card) || !IsCorrectPlacement(card)) return false;
-        if (CoopShopCards.Controls(card)) return CoopShopCards.Active.RequestShelf(card, this);
+        if (CoopShopCards.Controls(card)) return CoopShopCards.Active.RequestShelf(card, this, autoshelving: true);
         if (!hand.TryTakeHeldCardForSkill(card)) return false;
         Occupy(card);
         BeginPlacementFlight(card);

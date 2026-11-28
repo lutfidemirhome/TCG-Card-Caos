@@ -32,7 +32,7 @@ public static class SkillProgress
 
     public static void SetAutoshelfContext(SkillAutoshelfContext context) => _autoshelfContext = context;
     public static int Revision { get; private set; }
-    public static int CompletedRows => Completed.Count;
+    public static int CompletedRows => CoopShopCards.Active?.GuestSkillRows ?? Completed.Count;
     public static int Level(int skill)
     {
         return Levels[skill];
@@ -44,16 +44,16 @@ public static class SkillProgress
         get
         {
             int earned = 0, spent = 0;
-            foreach (int threshold in SkillCatalog.Milestones) if (Completed.Count >= threshold) earned++;
+            foreach (int threshold in SkillCatalog.Milestones) if (CompletedRows >= threshold) earned++;
             foreach (int level in Levels) spent += level;
             return Mathf.Max(0, earned - spent);
         }
     }
     public static int NextMilestone
     {
-        get { foreach (int threshold in SkillCatalog.Milestones) if (Completed.Count < threshold) return threshold; return 0; }
+        get { foreach (int threshold in SkillCatalog.Milestones) if (CompletedRows < threshold) return threshold; return 0; }
     }
-    public static int NextGoal => Completed.Count < 2 ? 2 : Completed.Count < 18 ? Completed.Count + 1 : NextMilestone;
+    public static int NextGoal => CompletedRows < 2 ? 2 : CompletedRows < 18 ? CompletedRows + 1 : NextMilestone;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     static void Reset()
@@ -159,14 +159,14 @@ public static class SkillProgress
 
     public static void NotifyShelfChanged(CardShelf shelf)
     {
-        if (!Ready) return;
+        if (!Ready || CoopShopCards.Active?.GuestSkillRows != null) return;
         int oldCount = Completed.Count, oldPoints = Points;
         if (Collect(shelf)) ProgressChanged(oldCount, oldPoints);
     }
 
     public static void NotifyPsaCabinetChanged(PsaCabinet cabinet)
     {
-        if (!Ready) return;
+        if (!Ready || CoopShopCards.Active?.GuestSkillRows != null) return;
         int oldCount = Completed.Count, oldPoints = Points;
         if (Collect(cabinet)) ProgressChanged(oldCount, oldPoints);
     }
@@ -182,6 +182,12 @@ public static class SkillProgress
 
     public static bool Upgrade(int skill)
     {
+        if (CoopShopCards.Active != null) return CoopShopCards.Active.RequestSkillUpgrade(skill);
+        return !CoopSession.InShop && UpgradeLocally(skill);
+    }
+
+    internal static bool UpgradeLocally(int skill)
+    {
         if (!Ready || skill < 0 || skill >= SkillCatalog.Count || Points < 1 || Level(skill) >= SkillCatalog.MaxLevel(skill)) return false;
         Levels[skill]++;
         Revision++;
@@ -191,6 +197,13 @@ public static class SkillProgress
     }
     public static bool CanUse(int skill) => Ready && skill >= 0 && skill < SkillCatalog.Count
         && Level(skill) > 0 && Cooldown(skill) <= 0f && ActiveTime(skill) <= 0f;
+    internal static void SetRoomSkill(int skill, int level, float cooldown, float active, bool rowsChanged)
+    {
+        if (Levels[skill] != level || rowsChanged || (Active[skill] > 0) != (active > 0)) Revision++;
+        Levels[skill] = level;
+        Cooldowns[skill] = cooldown;
+        Active[skill] = active;
+    }
     public static void Used(int skill, float effectDurationOverride = -1f)
     {
         float[] cooldowns = Cooldowns, active = Active;

@@ -12,7 +12,7 @@ public static class GamePause
     {
         IsPaused = false;
         Time.timeScale = 1f;
-        AudioListener.pause = false;
+        AudioListener.pause = GameAudioSettings.SilentQa;
     }
 
     public static void SetPaused(bool paused)
@@ -20,6 +20,6 @@ public static class GamePause
         IsPaused = paused;
         // Opening a personal menu must not freeze the host's shared card physics or shelf flights.
         Time.timeScale = paused && !CoopSession.InShop ? 0f : 1f;
-        AudioListener.pause = paused;
+        AudioListener.pause = paused || GameAudioSettings.SilentQa;
     }
 }

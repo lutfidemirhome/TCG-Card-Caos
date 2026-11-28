@@ -5,6 +5,33 @@ using System;
 /// </summary>
 public static class GameAudioSettings
 {
+    public static bool SilentQa
+    {
+        get
+        {
+#if TCG_SILENT_QA && UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            return true;
+#else
+            return false;
+#endif
+        }
+    }
+
+#if TCG_SILENT_QA && UNITY_STANDALONE_WIN && !UNITY_EDITOR
+    [UnityEngine.RuntimeInitializeOnLoadMethod(UnityEngine.RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void SilenceTestPlayer()
+    {
+        ApplyMasterVolume(0f);
+        UnityEngine.AudioListener.pause = true;
+        UnityEngine.Debug.Log($"[Silent QA] listener volume={UnityEngine.AudioListener.volume}, paused={UnityEngine.AudioListener.pause}, Steam voice disabled");
+    }
+#endif
+
+    public static void ApplyMasterVolume(float volume)
+    {
+        UnityEngine.AudioListener.volume = SilentQa ? 0f : volume;
+    }
+
     public const string MusicEnabledPlayerPrefsKey = "TCGCardCaos.MusicEnabled";
     public const string MusicVolumePlayerPrefsKey = "TCGCardCaos.MusicVolume";
     public const string SfxEnabledPlayerPrefsKey = "TCGCardCaos.SfxEnabled";
@@ -119,6 +146,7 @@ public static class GameAudioSettings
 
     static void Save()
     {
+        if (SilentQa) return;
         UnityEngine.PlayerPrefs.SetInt(MusicEnabledPlayerPrefsKey, _musicEnabled ? 1 : 0);
         UnityEngine.PlayerPrefs.SetFloat(MusicVolumePlayerPrefsKey, _musicVolume);
         UnityEngine.PlayerPrefs.SetInt(SfxEnabledPlayerPrefsKey, _sfxEnabled ? 1 : 0);

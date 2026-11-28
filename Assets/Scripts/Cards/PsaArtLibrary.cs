@@ -253,6 +253,7 @@ public static class PsaArtLibrary
         if (material == null || texture == null)
             return;
 
+        CardArtLibrary.SharpenGroundItemTexture(texture);
         if (material.HasProperty("_BaseMap"))
             material.SetTexture("_BaseMap", texture);
         if (material.HasProperty("_MainTex"))

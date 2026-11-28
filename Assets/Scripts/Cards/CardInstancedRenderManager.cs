@@ -27,6 +27,7 @@ public class CardInstancedRenderManager : MonoBehaviour
     readonly List<string> _scratchBatchKeys = new List<string>(160);
     readonly List<WorldCard> _drawSortScratch = new List<WorldCard>(2048);
     readonly Plane[] _frustumPlanes = new Plane[6];
+    readonly NearbyCardTextures _nearbyArt = new NearbyCardTextures();
 
     Camera _camera;
     float _drawDistanceSq;
@@ -41,6 +42,7 @@ public class CardInstancedRenderManager : MonoBehaviour
     public static void ResetGameplayReady()
     {
         IsGameplayReady = false;
+        if (_instance) _instance._nearbyArt.Clear();
         GameProgressCounter.ClearLockedTotal();
     }
 
@@ -283,6 +285,8 @@ public class CardInstancedRenderManager : MonoBehaviour
             CacheDistances();
     }
 
+    void OnDisable() => _nearbyArt.Clear();
+
     void OnDestroy()
     {
         if (_instance == this)
@@ -310,6 +314,7 @@ public class CardInstancedRenderManager : MonoBehaviour
         if (_camera != null)
             GeometryUtility.CalculateFrustumPlanes(_camera, _frustumPlanes);
 
+        if (IsGameplayReady && _instance == this) _nearbyArt.Refresh(_camera);
         DrawInstancedCards();
         CullGroundPackRenderers();
     }

@@ -409,6 +409,7 @@ public class WorldCard : MonoBehaviour, IInteractable, IInteractionHighlight
         if (_authoredPhysicsItem && !UsesPsaSlab && _cardVisual != null
             && _handState == HandState.World)
         {
+            RefreshFullDetailTexture();
             // Authored cards keep their mesh whether highlighted or not. A hover
             // only changes the border; do not reassign materials or the card pose.
             RefreshInteractionOutline();
@@ -486,7 +487,7 @@ public class WorldCard : MonoBehaviour, IInteractable, IInteractionHighlight
         _psaCabinetPlaced = false;
 
         ClearShelfPlacementStatus();
-        CardInteractionFocus.ClearFocus();
+        if (CardInteractionFocus.FocusedCard == this) CardInteractionFocus.ClearFocus();
         CardGroundQuery.UntrackShelfCard(this);
         // Ground registration can disable an authored support collider before RemovePhysics.
         CardThrownPhysics.WakeSupportedBodies(_collider);
@@ -1430,7 +1431,7 @@ public class WorldCard : MonoBehaviour, IInteractable, IInteractionHighlight
 
     void RefreshFullDetailTexture()
     {
-        Texture2D texture = isActiveAndEnabled && !UsesPsaSlab && (IsInHand || IsPackReveal)
+        Texture2D texture = isActiveAndEnabled && !UsesPsaSlab && (IsInHand || IsPackReveal || _interactionHighlighted)
             && definition != null ? definition.FrontTexture : null;
         if (texture != null && !texture.streamingMipmaps) texture = null;
         if (ReferenceEquals(_fullDetailTexture, texture)) return;

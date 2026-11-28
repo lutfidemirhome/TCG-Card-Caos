@@ -43,7 +43,9 @@ public sealed partial class CoopShopCards
         var snapshot = new GameProgressCounter.Snapshot((int)m.Position.x, (int)m.Velocity.x,
             (int)m.Position.y, (int)m.Velocity.y, (int)m.Position.z, (int)m.Velocity.z);
         if (sharedProgress.HasValue && sharedProgress.Value.Equals(snapshot)) return;
+        bool skillsWereReady = SkillsReady;
         sharedProgress = snapshot;
+        if (!skillsWereReady && SkillsReady) nextSync = 0f;
         GameProgressCounter.InvalidateCache();
     }
 }

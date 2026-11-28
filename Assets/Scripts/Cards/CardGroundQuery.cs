@@ -236,6 +236,22 @@ public static class CardGroundQuery
         group.BoundsDirty = false;
     }
 
+    internal static void AppendNearbyShelfCards(Vector3 center, float radius, List<WorldCard> results)
+    {
+        foreach (var group in ShelfGroups)
+        {
+            if (group.Root)
+            {
+                if (!group.Root.gameObject.activeInHierarchy) continue;
+                var matrix = group.Root.localToWorldMatrix;
+                if (group.BoundsDirty || !matrix.Equals(group.RootMatrix)) RebuildShelfBounds(group, matrix);
+                if (!group.HasBounds || group.Bounds.SqrDistance(center) > radius * radius) continue;
+            }
+            foreach (var entry in group.Cards) results.Add(entry.Card);
+        }
+        foreach (var entry in UngroupedShelfCards) results.Add(entry.Card);
+    }
+
     static void CollectLiveShelfEntries(List<ShelfCardEntry> entries)
     {
         for (int i = entries.Count - 1; i >= 0; i--)

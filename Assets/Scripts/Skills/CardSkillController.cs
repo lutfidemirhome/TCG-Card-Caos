@@ -69,6 +69,16 @@ public sealed class CardSkillController : MonoBehaviour
         }
     }
 
+    internal static bool SameSkillGroup(WorldCard selected, WorldCard candidate) =>
+        CardGroup.TryFrom(selected, out CardGroup group) && group.Matches(candidate);
+
+    internal static bool SkillsReady => SkillProgress.Ready &&
+        (!CoopSession.InShop || CoopShopCards.Active?.SkillsReady == true);
+
+    // The timed window is shared. Each player's hand and aimed row are local.
+    internal static bool EffectActive(CardSkill skill) =>
+        SkillsReady && SkillProgress.ActiveTime((int)skill) > 0f;
+
     void Start()
     {
         _shelves = FindObjectsByType<CardShelf>();
@@ -78,11 +88,10 @@ public sealed class CardSkillController : MonoBehaviour
 
     void LateUpdate()
     {
-        if (CoopSession.InShop) return;
-        if (!SkillProgress.Ready || GameSceneLoader.IsLoading || !CardInstancedRenderManager.IsGameplayReady) return;
+        if (!SkillsReady || GameSceneLoader.IsLoading || !CardInstancedRenderManager.IsGameplayReady) return;
         if (WelcomePopupView.IsWaitingForStart) return;
         if (GamePause.IsPaused) return;
-        SkillProgress.Tick(Time.deltaTime);
+        if (!CoopSession.InShop) SkillProgress.Tick(Time.deltaTime);
         if (Cursor.lockState == CursorLockMode.Locked && !SkillPanelView.ConsumesPauseInput)
         {
             for (int i = 0; i < SkillCatalog.Count; i++)
@@ -91,9 +100,9 @@ public sealed class CardSkillController : MonoBehaviour
                 Activate((int)SkillCatalog.HotbarSkill(i));
             }
         }
-        if (SkillProgress.ActiveTime((int)CardSkill.Autoshelving) > 0f)
+        if (EffectActive(CardSkill.Autoshelving))
         {
-            RestoreAutoshelfContextIfNeeded();
+            if (!CoopSession.InShop) RestoreAutoshelfContextIfNeeded();
             if (_autoStarted && Cursor.lockState == CursorLockMode.Locked && !SkillPanelView.ConsumesPauseInput)
             {
                 _autoPlace -= Time.deltaTime;
@@ -109,14 +118,34 @@ public sealed class CardSkillController : MonoBehaviour
 
     public bool Activate(int skill)
     {
-        if (CoopSession.InShop) return false;
-        if (GamePause.IsPaused || GameSceneLoader.IsLoading || !SkillProgress.CanUse(skill)) return false;
+        if (!SkillsReady || GamePause.IsPaused || GameSceneLoader.IsLoading || !SkillProgress.CanUse(skill)) return false;
+        if (CoopSession.InShop)
+            return CoopShopCards.Active.RequestSkillUse(skill, () => UseLocalHand(skill));
+        float duration = UseLocalHand(skill);
+        if (duration < 0f) return false;
+        SkillProgress.Used(skill, skill == (int)CardSkill.Assemble ? duration : -1f);
+        return true;
+    }
+
+    internal static float ApplySharedHandSkill(int skill)
+    {
+        var controller = FindAnyObjectByType<CardSkillController>();
+        return controller ? controller.UseLocalHand(skill, fromRoom: true) : -1f;
+    }
+
+    float UseLocalHand(int skill, bool fromRoom = false)
+    {
+        if (!this || !isActiveAndEnabled || (!fromRoom && GamePause.IsPaused) || GameSceneLoader.IsLoading) return -1f;
         PlayerCardHand hand = PlayerCardHand.Instance;
-        if (!hand || hand.IsHandInputLocked || hand.IsAwaitingRevealCollect) return false;
+        if (!hand || hand.IsHandInputLocked || hand.IsAwaitingRevealCollect) return -1f;
         bool success = false;
+        float duration = 0f;
         switch ((CardSkill)skill)
         {
-            case CardSkill.Assemble: success = Assemble(hand, SkillCatalog.Effect(skill, SkillProgress.Level(skill))); break;
+            case CardSkill.Assemble:
+                duration = Assemble(hand, SkillCatalog.Effect(skill, SkillProgress.Level(skill)));
+                success = duration >= 0f;
+                break;
             case CardSkill.Sort: success = hand.SortHeldCardsForSkill(); break;
             case CardSkill.ShelfGuide: success = CollectGuideCabinets(hand.SelectedHeldCard); break;
             case CardSkill.Insight: success = FindMatching(hand.SelectedHeldCard); break;
@@ -127,12 +156,11 @@ public sealed class CardSkillController : MonoBehaviour
         }
         if (success)
         {
-            SkillProgress.Used(skill, skill == (int)CardSkill.Assemble ? hand.SkillPickupFlightDuration : -1f);
             if (skill == (int)CardSkill.Autoshelving)
             {
                 // Activation arms the skill; only an explicit interaction starts a batch.
                 _autoStarted = false;
-                SkillProgress.SetAutoshelfContext(null);
+                if (!CoopSession.InShop) SkillProgress.SetAutoshelfContext(null);
                 _boundAutoContext = null;
                 _autoShelf = null;
                 _autoPsaCabinet = null;
@@ -141,12 +169,13 @@ public sealed class CardSkillController : MonoBehaviour
             _effectRefresh = 0f;
             _selected = null;
         }
-        return success;
+        return success ? duration : -1f;
     }
 
-    bool Assemble(PlayerCardHand hand, int limit)
+    float Assemble(PlayerCardHand hand, int limit)
     {
-        if (hand.AvailableSlots <= 0 || !FindMatching(hand.SelectedHeldCard)) return false;
+        WorldCard selected = hand.SelectedHeldCard;
+        if (hand.AvailableSlots <= 0 || !FindMatching(selected)) return -1f;
         Vector3 origin = hand.transform.position;
         _matching.Sort((a, b) => (a.transform.position - origin).sqrMagnitude.CompareTo((b.transform.position - origin).sqrMagnitude));
         int collected = 0;
@@ -156,9 +185,9 @@ public sealed class CardSkillController : MonoBehaviour
             // Picking up a support wakes its neighbours immediately. Do not let that
             // change this skill's eligible cards halfway through the same batch.
             // TryPickup safely stops a moving card's physics, just like manual pickup.
-            if (hand.TryPickupForSkill(card, collected)) collected++;
+            if (hand.TryPickupForSkill(card, collected, selected)) collected++;
         }
-        return collected > 0;
+        return collected > 0 ? hand.SkillPickupDuration(collected - 1) : -1f;
     }
 
     bool FindMatching(WorldCard selected)
@@ -204,17 +233,20 @@ public sealed class CardSkillController : MonoBehaviour
             || GameSceneLoader.IsLoading || !CardInstancedRenderManager.IsGameplayReady
             || WelcomePopupView.IsWaitingForStart || SkillPanelView.ConsumesPauseInput
             || Cursor.lockState != CursorLockMode.Locked
-            || SkillProgress.ActiveTime((int)CardSkill.Autoshelving) <= 0f) return false;
+            || !EffectActive(CardSkill.Autoshelving)) return false;
         _autoStarted = false;
         if (!TryAutoshelf(false)) return false;
-        var context = new SkillAutoshelfContext {
-            cabinetId = PersistentId.Resolve(_autoGroup.psa ? (Component)_autoPsaCabinet : _autoShelf),
-            row = _autoRow, series = _autoGroup.series, psa = _autoGroup.psa,
-            psaSet = _autoGroup.set, psaNumber = _autoGroup.number
-        };
-        SkillProgress.SetAutoshelfContext(context);
-        _boundAutoContext = SkillProgress.AutoshelfContext;
-        GameSaveDirtyTracker.MarkDirty();
+        if (!CoopSession.InShop)
+        {
+            var context = new SkillAutoshelfContext {
+                cabinetId = PersistentId.Resolve(_autoGroup.psa ? (Component)_autoPsaCabinet : _autoShelf),
+                row = _autoRow, series = _autoGroup.series, psa = _autoGroup.psa,
+                psaSet = _autoGroup.set, psaNumber = _autoGroup.number
+            };
+            SkillProgress.SetAutoshelfContext(context);
+            _boundAutoContext = SkillProgress.AutoshelfContext;
+            GameSaveDirtyTracker.MarkDirty();
+        }
         _autoPlace = 0f;
         _autoStarted = true;
         return true;
@@ -290,8 +322,8 @@ public sealed class CardSkillController : MonoBehaviour
 
     void RefreshMarkers()
     {
-        bool guide = SkillProgress.ActiveTime((int)CardSkill.ShelfGuide) > 0f;
-        bool insight = SkillProgress.ActiveTime((int)CardSkill.Insight) > 0f;
+        bool guide = EffectActive(CardSkill.ShelfGuide);
+        bool insight = EffectActive(CardSkill.Insight);
         WorldCard selected = PlayerCardHand.Instance != null ? PlayerCardHand.Instance.SelectedHeldCard : null;
         ulong revision = GameProgressCounter.Revision;
         ulong groundRevision = CardGroundStack.MembershipRevision;

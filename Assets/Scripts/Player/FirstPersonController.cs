@@ -39,6 +39,7 @@ public class FirstPersonController : MonoBehaviour
     bool _jumpInProgress;
     public bool IsLongJumpInProgress => _jumpInProgress && MinorSkillProgress.IsUnlocked(MinorSkillProgress.LongJump);
     public bool IsRunning => _runToggled && MinorSkillProgress.IsUnlocked(MinorSkillProgress.Run);
+    public float WalkingSpeed => walkSpeed;
     internal float CurrentMoveSpeed => walkSpeed * (IsRunning ? MinorSkillProgress.UnlockedRunMultiplier : 1f);
     public static bool IsZoomInputActive { get; private set; }
 
@@ -89,6 +90,8 @@ public class FirstPersonController : MonoBehaviour
         int worldCardLayer = LayerMask.NameToLayer(CardLayers.WorldCardLayerName);
         if (worldCardLayer >= 0)
             _controller.excludeLayers |= 1 << worldCardLayer;
+        if (CoopSession.InShop)
+            CoopActorCollision.ConfigureBody(_controller);
 
         if (cameraTransform == null && Camera.main != null)
             cameraTransform = Camera.main.transform;

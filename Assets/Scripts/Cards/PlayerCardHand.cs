@@ -481,12 +481,16 @@ public class PlayerCardHand : MonoBehaviour
         return TryPickup(card, playSound, -1);
     }
 
-    public bool TryPickupForSkill(WorldCard card, int sequenceIndex)
+    public bool TryPickupForSkill(WorldCard card, int sequenceIndex, WorldCard selected = null)
     {
-        return TryPickup(card, sequenceIndex == 0, Mathf.Max(0, sequenceIndex));
+        return TryPickup(card, sequenceIndex == 0, Mathf.Max(0, sequenceIndex), selected);
     }
 
-    bool TryPickup(WorldCard card, bool playSound, int skillSequenceIndex)
+    internal float SkillPickupDuration(int sequenceIndex) => _camera != null
+        ? Mathf.Max(0.1f, skillPickupFlightDuration) + sequenceIndex * Mathf.Max(0f, skillPickupStagger) + Mathf.Max(0f, skillPickupSettleDuration)
+        : Mathf.Max(0.05f, pickupFlightDuration);
+
+    bool TryPickup(WorldCard card, bool playSound, int skillSequenceIndex, WorldCard selected = null)
     {
         if (card == null || card.IsInHand || card.IsFlyingToShelf || card.IsShelfRowCompleteLocked || IsHandInputLocked)
             return false;
@@ -494,15 +498,23 @@ public class PlayerCardHand : MonoBehaviour
         if (OccupiedHandSlots >= CardDimensions.MaxHandSize)
             return false;
 
+        if (skillSequenceIndex >= 0 && (CoopSession.InShop || CoopShopCards.Controls(card)))
+            return CoopShopCards.Active?.RequestAssemblePickup(card, selected ?? SelectedHeldCard) == true;
+
         if (CoopShopCards.Controls(card))
             return CoopShopCards.Active.RequestPickup(card);
 
+        return AnimateCardPickup(card, playSound, skillSequenceIndex);
+    }
+
+    internal bool AnimateCardPickup(WorldCard card, bool playSound = true, int skillSequenceIndex = -1)
+    {
+        if (!card || _cards.Contains(card) || OccupiedHandSlots >= CardDimensions.MaxHandSize) return false;
         EnsureHandAnchor();
         UpdateHandAnchorTransform();
 
         _cards.Add(card);
         AddHandFanEntry(new HandFanEntry { Card = card });
-        int newCardIndex = _cards.Count - 1;
 
         if (GetHandFanCount() == 1)
             _selectedIndex = 0;
@@ -516,15 +528,13 @@ public class PlayerCardHand : MonoBehaviour
             card.BeginPickupFlight(_handAnchor, EffectiveHeldScale, duration, pickupFlightArcHeight,
                 () => { if (card != null && card.IsHeld && _cards.Contains(card)) SelectRightmostFanEntry(); });
             card.ConfigureSkillPickupFlight(_camera.transform, delay, skillSequenceIndex, settle);
-            _skillPickupBatchDuration = duration + delay + settle;
         }
         else
         {
             card.BeginPickupFlight(_handAnchor, EffectiveHeldScale, pickupFlightDuration, pickupFlightArcHeight,
-                () => OnCardPickupFlightComplete(newCardIndex));
-            if (skillSequenceIndex >= 0)
-                _skillPickupBatchDuration = Mathf.Max(0.05f, pickupFlightDuration);
+                () => OnCardPickupFlightComplete(card));
         }
+        if (skillSequenceIndex >= 0) _skillPickupBatchDuration = SkillPickupDuration(skillSequenceIndex);
         if (playSound)
             GameSoundEffects.Play(GameSoundEffects.Id.CardPickup);
         GameSaveSignals.MarkDirty();
@@ -540,15 +550,9 @@ public class PlayerCardHand : MonoBehaviour
         _selectedIndex = fanCount - 1;
     }
 
-    void OnCardPickupFlightComplete(int cardIndex)
+    void OnCardPickupFlightComplete(WorldCard card)
     {
-        if (cardIndex < 0 || cardIndex >= _cards.Count)
-            return;
-
-        if (!_cards[cardIndex].IsHeld)
-            return;
-
-        _selectedIndex = GetHandFanCount() - 1;
+        if (card && card.IsHeld && _cards.Contains(card)) SelectRightmostFanEntry();
     }
 
     public bool HasSelectedHeldCard()
@@ -702,34 +706,27 @@ public class PlayerCardHand : MonoBehaviour
             return false;
 
         if (CoopShopCards.ControlsPack(pack)) return CoopShopCards.Active.PickupPack(pack);
+        return AnimatePackPickup(pack, playSound);
+    }
+
+    internal bool AnimatePackPickup(WorldBoosterPack pack, bool playSound = true)
+    {
+        if (!pack || _heldPacks.Contains(pack) || !CanPickUpPack) return false;
         EnsureHandAnchor();
         UpdateHandAnchorTransform();
         _heldPacks.Add(pack);
         AddHandFanEntry(new HandFanEntry { Pack = pack });
-        int packListIndex = _heldPacks.Count - 1;
 
         pack.BeginPickupFlight(
             _handAnchor,
             EffectiveHeldScale,
             pickupFlightDuration,
             pickupFlightArcHeight,
-            () => OnPackPickupFlightComplete(packListIndex));
+            () => { if (pack && pack.IsHeld && _heldPacks.Contains(pack)) SelectRightmostFanEntry(); });
         if (playSound)
             GameSoundEffects.Play(GameSoundEffects.Id.CardPickup);
         GameSaveSignals.MarkDirty();
         return true;
-    }
-
-    void OnPackPickupFlightComplete(int packListIndex)
-    {
-        if (packListIndex < 0 || packListIndex >= _heldPacks.Count)
-            return;
-
-        WorldBoosterPack pack = _heldPacks[packListIndex];
-        if (!pack.IsHeld)
-            return;
-
-        _selectedIndex = GetHandFanCount() - 1;
     }
 
     public bool TryOpenHeldPackFromInput()
@@ -844,20 +841,17 @@ public class PlayerCardHand : MonoBehaviour
             : string.Empty;
     }
 
-    public void AddRevealedCard(WorldCard card, float duration, float arcHeight)
+    public bool AddRevealedCard(WorldCard card, float duration, float arcHeight)
     {
-        if (card == null)
-            return;
-
-        if (OccupiedHandSlots >= CardDimensions.MaxHandSize && !_cards.Contains(card))
-            return;
+        if (card == null) return false;
+        if (_cards.Contains(card)) return true;
+        if (OccupiedHandSlots >= CardDimensions.MaxHandSize) return false;
 
         EnsureHandAnchor();
         UpdateHandAnchorTransform();
 
         _cards.Add(card);
         AddHandFanEntry(new HandFanEntry { Card = card });
-        int newCardIndex = _cards.Count - 1;
 
         card.BeginPickupFlight(
             _handAnchor,
@@ -866,11 +860,12 @@ public class PlayerCardHand : MonoBehaviour
             arcHeight,
             () =>
             {
-                OnCardPickupFlightComplete(newCardIndex);
+                OnCardPickupFlightComplete(card);
                 AssemblePickupTrail.PlayHandArrival(card);
                 GameSoundEffects.PlayPack(GameSoundEffects.PackId.WhileGathering);
             });
         GameSaveSignals.MarkDirty();
+        return true;
     }
 
     public bool TryDropHeldPack()
@@ -1015,7 +1010,7 @@ public class PlayerCardHand : MonoBehaviour
         Vector3 aimPoint = aimRay.GetPoint(throwAimFallbackDistance);
 
         CardLayers.EnsureInitialized();
-        int mask = ~CardLayers.WorldCardMask;
+        int mask = CoopActorCollision.EnvironmentMask(~CardLayers.WorldCardMask);
         int hitCount = Physics.RaycastNonAlloc(
             aimRay,
             ThrowAimHits,
@@ -1239,7 +1234,7 @@ public class PlayerCardHand : MonoBehaviour
 
     public bool TryTakeHeldCardForSkill(WorldCard card)
     {
-        if (IsHandInputLocked || card == null || CoopShopCards.Controls(card) || !card.IsHeld || !_cards.Contains(card)) return false;
+        if (IsHandInputLocked || card == null || CoopSession.InShop || CoopShopCards.Controls(card) || !card.IsHeld || !_cards.Contains(card)) return false;
         RemoveFromHand(card);
         return true;
     }

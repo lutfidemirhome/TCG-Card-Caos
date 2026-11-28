@@ -19,6 +19,11 @@ public sealed class CoopLobbyPanel : MonoBehaviour
     bool creating, previewSetup, inviteOnly, previewLocked, wasPrompt;
     string formPassword = string.Empty;
     int page;
+    bool wardrobe;
+    byte draft;
+    CoopAvatarPreview portraitPreview;
+    TMP_Text wardrobeName;
+    TMP_Text wardrobePeers, wardrobePeersHeading;
 
     public static void Install(MainMenuView menu, Button entry)
     {
@@ -53,6 +58,7 @@ public sealed class CoopLobbyPanel : MonoBehaviour
     void Open()
     {
         if (!CoopSession.CanEnter) return;
+        wardrobe = false;
         browsing = viewingFriends = revealCode = false;
         codeDraft = string.Empty;
         page = 0;
@@ -77,6 +83,7 @@ public sealed class CoopLobbyPanel : MonoBehaviour
 
     void Back()
     {
+        if (wardrobe) { wardrobe = false; MarkDirty(); return; }
         if (viewingFriends) { viewingFriends = false; page = 0; MarkDirty(); return; }
         if (preview) { preview = false; MarkDirty(); return; }
         var rooms = CoopSession.Rooms;
@@ -135,6 +142,7 @@ public sealed class CoopLobbyPanel : MonoBehaviour
             overlay.SetActive(true);
             overlay.transform.SetAsLastSibling();
         }
+        if (wardrobe && portraitPreview && portraitPreview.isActiveAndEnabled) { UpdateWardrobeName(); return; }
         if (contents)
         {
             contents.gameObject.SetActive(false);
@@ -150,6 +158,7 @@ public sealed class CoopLobbyPanel : MonoBehaviour
             if (prompt) creating = false;
         }
         heading.text = T(LocalizationKeys.CoopTitle);
+        if (wardrobe) { DrawWardrobe(); return; }
         if (preview || room?.InRoom == true)
         {
             creating = browsing = false;
@@ -182,6 +191,7 @@ public sealed class CoopLobbyPanel : MonoBehaviour
         }
         else
         {
+            Button(T("coop.character"), 0, 263, 355, OpenWardrobe);
             bool canUse = online && !room.Busy;
             Button(T(LocalizationKeys.CoopCreate), -190, 184, 355, () => OpenCreate(false), canUse);
             Button(T("coop.browse"), 190, 184, 355, () => { browsing = true; page = 0; room.Search(); MarkDirty(); }, canUse);
@@ -204,6 +214,14 @@ public sealed class CoopLobbyPanel : MonoBehaviour
             if (!online) Note(LocalizationKeys.CoopOffline);
             else if (!string.IsNullOrEmpty(room.StatusKey)) Note(room.StatusKey);
         }
+#if UNITY_EDITOR || TCG_COOP_SIMULATION
+        if (!browsing)
+        {
+            Button(T(LocalizationKeys.CoopBack), -185, -306, 345, Back, backButton: true);
+            Button(T("coop.bot_shop"), 185, -306, 345, CoopBotShop.Begin, room?.Busy != true);
+            return;
+        }
+#endif
         Button(T(LocalizationKeys.CoopBack), 0, -306, 340, Back, backButton: true);
     }
 
@@ -257,7 +275,63 @@ public sealed class CoopLobbyPanel : MonoBehaviour
             });
         if (!string.IsNullOrEmpty(room?.StatusKey)) Note(room.StatusKey);
         else if (!preview && controls?.Ready(controls.LocalId) == true) Note("coop.wait_ready");
-        Button(T(LocalizationKeys.CoopLeave), 0, -306, 340, Back, backButton: true);
+        Button(T("coop.character"), 185, -306, 345, OpenWardrobe);
+        Button(T(LocalizationKeys.CoopLeave), -185, -306, 345, Back, backButton: true);
+    }
+
+    void OpenWardrobe()
+    {
+        draft = CoopAppearance.Selected;
+        wardrobe = true;
+        MarkDirty();
+    }
+
+    void UpdateWardrobeName()
+    {
+        string name = (CoopSession.Rooms as ICoopPlayerProfile)?.DisplayName;
+        wardrobeName.text = string.IsNullOrWhiteSpace(name) ? T("coop.local_player") : CoopSession.SingleLineName(name);
+        var room = CoopSession.Rooms;
+        wardrobePeers.text = string.Empty;
+        wardrobePeersHeading.gameObject.SetActive(false);
+        if (room?.InRoom != true || !(room is ICoopRoomControls roster)) return;
+        for (int i = 0; i < Mathf.Min(room.Members.Count, roster.Players.Count); i++)
+        {
+            if (roster.Players[i] == roster.LocalId) continue;
+            if (wardrobePeers.text.Length > 0) wardrobePeers.text += "\n";
+            wardrobePeers.text += CoopSession.SingleLineName(room.Members[i]);
+        }
+        if (wardrobePeers.text.Length > 0) wardrobePeersHeading.gameObject.SetActive(true);
+    }
+
+    void DrawWardrobe()
+    {
+        heading.text = T("coop.character");
+        var screen = Rect("Turntable", contents, new Vector2(340, 442), new Vector2(-186, 28));
+        screen.gameObject.AddComponent<RawImage>();
+        portraitPreview = screen.gameObject.AddComponent<CoopAvatarPreview>();
+        wardrobeName = Text(contents, "", new Vector2(665, 53), new Vector2(0, 265), 35);
+        wardrobePeersHeading = Text(contents, T("coop.members"), new Vector2(335, 30), new Vector2(185, -159), 23);
+        wardrobePeers = Text(contents, "", new Vector2(335, 78), new Vector2(185, -213), 24);
+        UpdateWardrobeName();
+        var character = Text(contents, "", new Vector2(252, 62), new Vector2(184, 132), 38);
+        var outfit = Text(contents, "", new Vector2(252, 62), new Vector2(184, -36), 38);
+        void Change(int preset, int clothes)
+        {
+            int c = (CoopAppearance.Character(draft) + preset + CoopAppearance.Characters) % CoopAppearance.Characters;
+            int o = (CoopAppearance.Outfit(draft) + clothes + CoopAppearance.Outfits) % CoopAppearance.Outfits;
+            draft = CoopAppearance.Encode(c, o);
+            character.text = T("coop.character") + " " + (c + 1);
+            outfit.text = T("coop.outfit") + " " + (o + 1);
+            portraitPreview.Show(draft);
+        }
+        Button("‹", 73, 67, 98, () => Change(-1, 0));
+        Button("›", 296, 67, 98, () => Change(1, 0));
+        Button("‹", 73, -101, 98, () => Change(0, -1));
+        Button("›", 296, -101, 98, () => Change(0, 1));
+        Text(contents, T("coop.rotate"), new Vector2(410, 46), new Vector2(-186, -223), 28);
+        Button(T(LocalizationKeys.CoopBack), -185, -306, 345, Back, backButton: true);
+        Button(T("coop.apply_look"), 185, -306, 345, () => { CoopAppearance.Save(draft); Back(); });
+        Change(0, 0);
     }
 
     void DrawFriends(ICoopRooms room, ICoopRoomInvites invites)

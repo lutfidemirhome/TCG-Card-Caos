@@ -70,7 +70,7 @@ public class InteractionController : MonoBehaviour
             viewCamera = GetComponent<Camera>();
 
         CardLayers.EnsureInitialized();
-        interactMask &= ~CardLayers.WorldCardMask;
+        interactMask = CoopActorCollision.EnvironmentMask(interactMask & ~CardLayers.WorldCardMask);
 
         _inspectPreview = CardInspectPreview.EnsureOn(viewCamera);
         _packInspectPreview = PackInspectPreview.EnsureOn(viewCamera);
@@ -198,7 +198,7 @@ public class InteractionController : MonoBehaviour
         else if (interactable is WorldCard skillPsaCard && skillPsaCard.UsesPsaSlab)
             AimedSkillPsaCabinet = skillPsaCard.GetComponentInParent<PsaCabinet>();
 
-        if (!CoopSession.InShop && SkillProgress.ActiveTime((int)CardSkill.Autoshelving) > 0f)
+        if (CardSkillController.EffectActive(CardSkill.Autoshelving))
             ResolveAutoshelfAim(ray, HitBuffer, hitCount, aimedCard, aimedCardDistance);
 
         if (interactable == null)
@@ -675,7 +675,7 @@ public class InteractionController : MonoBehaviour
             }
         }
 
-        if (interactPressed && !CoopSession.InShop && SkillProgress.ActiveTime((int)CardSkill.Autoshelving) > 0f)
+        if (interactPressed && CardSkillController.EffectActive(CardSkill.Autoshelving))
         {
             if (_skillController == null) _skillController = FindAnyObjectByType<CardSkillController>();
             if (_skillController != null && _skillController.TryStartAutoshelvingFromInteract()) return;

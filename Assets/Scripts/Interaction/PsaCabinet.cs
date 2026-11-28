@@ -149,10 +149,8 @@ public class PsaCabinet : MonoBehaviour
         return false;
     }
 
-    public bool TryFindSkillSlot(WorldCard card, out PsaCabinetSlot result)
+    internal bool ContainsSkillPrint(WorldCard card)
     {
-        result = null;
-        if (!card || !card.UsesPsaSlab) return false;
         EnsureSlotCache();
         if (slots == null) return false;
         foreach (PsaCabinetSlot slot in slots)
@@ -160,10 +158,18 @@ public class PsaCabinet : MonoBehaviour
             WorldCard occupied = slot != null ? slot.OccupiedCard : null;
             if (occupied != null && !occupied.IsInHand && occupied.UsesPsaSlab
                 && occupied.PsaSet == card.PsaSet && occupied.PsaSlotNumber == card.PsaSlotNumber
-                && occupied.PsaVariantIndex == card.PsaVariantIndex) return false;
+                && occupied.PsaVariantIndex == card.PsaVariantIndex) return true;
         }
+        return false;
+    }
+
+    public bool TryFindSkillSlot(WorldCard card, out PsaCabinetSlot result)
+    {
+        result = null;
+        if (!card || !card.UsesPsaSlab || ContainsSkillPrint(card) || slots == null) return false;
         foreach (PsaCabinetSlot slot in slots)
-            if (slot != null && slot.gameObject.activeInHierarchy && slot.IsEmpty && slot.IsCorrectPlacement(card))
+            if (slot != null && slot.gameObject.activeInHierarchy && slot.IsEmpty
+                && !CoopShopCards.SlotPending(slot) && slot.IsCorrectPlacement(card))
             { result = slot; return true; }
         return false;
     }

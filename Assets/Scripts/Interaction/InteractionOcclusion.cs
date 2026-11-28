@@ -19,7 +19,7 @@ public static class InteractionOcclusion
             return false;
 
         CardLayers.EnsureInitialized();
-        int mask = Physics.DefaultRaycastLayers & ~CardLayers.WorldCardMask;
+        int mask = CoopActorCollision.EnvironmentMask(Physics.DefaultRaycastLayers & ~CardLayers.WorldCardMask);
         int hitCount = Physics.RaycastNonAlloc(
             ray,
             Hits,

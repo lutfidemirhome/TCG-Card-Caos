@@ -10,7 +10,7 @@ using UnityEngine.UI;
 
 public class CoopLobbyNavigationTests
 {
-    sealed class GuestRoom : ICoopRooms, ICoopRoomControls, ICoopRoomInvites
+    sealed class GuestRoom : ICoopRooms, ICoopPlayerProfile, ICoopRoomControls, ICoopRoomInvites
     {
         public bool Online => true;
         public bool Busy => false;
@@ -22,6 +22,7 @@ public class CoopLobbyNavigationTests
         public bool IsLocked => false;
         public string StatusKey => null;
         public ulong LocalId => 2;
+        public string DisplayName { get; set; } = "Mavi <TCG>";
         public ulong HostId => 1;
         public bool AllowJoin => true;
         public bool CanResume => false;
@@ -90,6 +91,59 @@ public class CoopLobbyNavigationTests
     Button ButtonWith(string text) => menu.GetComponentsInChildren<Button>()
         .Single(b => b.GetComponentInChildren<TMP_Text>()?.text == text);
     void Click(string key) => ButtonWith(Localization.Get(key)).onClick.Invoke();
+
+    [UnityTest]
+    public IEnumerator WardrobeSavesOnlyOnConfirmAndReopensFromLobby()
+    {
+        byte original = CoopAppearance.Selected;
+        const string preference = "coop.appearance.v1";
+        bool hadPreference = PlayerPrefs.HasKey(preference);
+        try
+        {
+            Click("coop.character");
+            yield return null;
+            var name = menu.GetComponentsInChildren<TMP_Text>().Single(t => t.text == room.DisplayName);
+            Assert.That(name.richText, Is.False);
+            room.DisplayName = "Mavi 星";
+            CoopSession.Notify();
+            yield return null;
+            Assert.That(name.text, Is.EqualTo(room.DisplayName));
+            var next = menu.GetComponentsInChildren<Button>()
+                .Where(b => b.GetComponentInChildren<TMP_Text>()?.text == "›")
+                .OrderByDescending(b => ((RectTransform)b.transform).anchoredPosition.y).ToArray();
+            next[0].onClick.Invoke();
+            Click(LocalizationKeys.CoopBack);
+            yield return null;
+            Assert.That(CoopAppearance.Selected, Is.EqualTo(original));
+
+            Click("coop.character");
+            yield return null;
+            next = menu.GetComponentsInChildren<Button>()
+                .Where(b => b.GetComponentInChildren<TMP_Text>()?.text == "›").ToArray();
+            foreach (var button in next) button.onClick.Invoke();
+            byte expected = CoopAppearance.Encode((CoopAppearance.Character(original) + 1) % CoopAppearance.Characters,
+                (CoopAppearance.Outfit(original) + 1) % CoopAppearance.Outfits);
+            Click("coop.apply_look");
+            yield return null;
+            Assert.That(PlayerPrefs.GetInt(preference), Is.EqualTo(expected));
+            Click("coop.browse");
+            yield return null;
+            ButtonWith("Public shop   1 / 4").onClick.Invoke();
+            yield return null;
+            Click("coop.character");
+            yield return null;
+            Assert.That(Object.FindAnyObjectByType<CoopAvatarView>().Appearance, Is.EqualTo(expected));
+            Assert.That(menu.GetComponentsInChildren<TMP_Text>().Any(t => t.text == room.Members[0]), Is.True);
+            Click(LocalizationKeys.CoopBack);
+            yield return null;
+            Assert.That(room.InRoom, Is.True);
+        }
+        finally
+        {
+            CoopAppearance.Save(original);
+            if (!hadPreference) { PlayerPrefs.DeleteKey(preference); PlayerPrefs.Save(); }
+        }
+    }
 
     [UnityTest]
     public IEnumerator BrowseJoinReadyAndLeave()

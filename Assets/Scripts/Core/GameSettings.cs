@@ -73,7 +73,7 @@ public static class GameSettings
         GameFramePacing.Ensure();
         if (!PlayerPrefs.HasKey(Prefix + "version"))
         {
-            AudioListener.volume = _current.masterVolume;
+            GameAudioSettings.ApplyMasterVolume(_current.masterVolume);
             ApplyCameraFov(_current.fov);
             return;
         }
@@ -127,7 +127,7 @@ public static class GameSettings
     public static void ApplyLookAndAudio(Snapshot snapshot)
     {
         snapshot = Sanitize(snapshot);
-        AudioListener.volume = snapshot.masterVolume;
+        GameAudioSettings.ApplyMasterVolume(snapshot.masterVolume);
         GameAudioSettings.SetMusicVolume(snapshot.musicVolume);
         GameAudioSettings.SetSfxVolume(snapshot.sfxVolume);
         ApplyCameraFov(snapshot.fov);
@@ -154,7 +154,7 @@ public static class GameSettings
         ApplyQualityIfNeeded(snapshot.quality);
         ApplyDisplayIfNeeded(snapshot);
         GameFramePacing.Apply(snapshot.frameRateLimit);
-        AudioListener.volume = snapshot.masterVolume;
+        GameAudioSettings.ApplyMasterVolume(snapshot.masterVolume);
         GameAudioSettings.SetMusicVolume(snapshot.musicVolume);
         GameAudioSettings.SetSfxVolume(snapshot.sfxVolume);
         ApplyCameraFov(snapshot.fov);
@@ -256,9 +256,12 @@ public static class GameSettings
         PlayerPrefs.SetInt(Prefix + "invertY", snapshot.invertY ? 1 : 0);
         PlayerPrefs.SetInt(Prefix + "invertX", snapshot.invertX ? 1 : 0);
         PlayerPrefs.SetInt(Prefix + "showDog", snapshot.showDog ? 1 : 0);
-        PlayerPrefs.SetFloat(Prefix + "master", snapshot.masterVolume);
-        PlayerPrefs.SetFloat(Prefix + "music", snapshot.musicVolume);
-        PlayerPrefs.SetFloat(Prefix + "sfx", snapshot.sfxVolume);
+        if (!GameAudioSettings.SilentQa)
+        {
+            PlayerPrefs.SetFloat(Prefix + "master", snapshot.masterVolume);
+            PlayerPrefs.SetFloat(Prefix + "music", snapshot.musicVolume);
+            PlayerPrefs.SetFloat(Prefix + "sfx", snapshot.sfxVolume);
+        }
         PlayerPrefs.Save();
     }
 

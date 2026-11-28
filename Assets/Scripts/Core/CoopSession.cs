@@ -42,6 +42,11 @@ public interface ICoopRooms
     void Leave();
 }
 
+public interface ICoopPlayerProfile
+{
+    string DisplayName { get; }
+}
+
 public interface ICoopRoomControls
 {
     ulong LocalId { get; }
@@ -62,6 +67,7 @@ public static class CoopSession
 {
     public const int Capacity = 4;
     public const int MaxPasswordLength = 64;
+    public static string SingleLineName(string name) => name?.Replace('\r', ' ').Replace('\n', ' ') ?? string.Empty;
     public static ICoopRooms Rooms { get; private set; }
     public static bool InShop { get; private set; }
     public static bool ShowLobbyOnMenu { get; private set; }
@@ -102,6 +108,13 @@ public static class CoopSession
 
     public static bool CanEnter => SceneManager.GetActiveScene().name == GameScenes.MainMenu
         && !GameSceneLoader.IsLoading && !InShop;
+
+    public static bool TryReturnAfterRoomClosed()
+    {
+        if (GameSceneLoader.IsLoading) return false;
+        if (GameScenes.IsActiveGameScene()) SceneManager.LoadScene(GameScenes.MainMenu);
+        return true;
+    }
 
     public static void BeginShop()
     {

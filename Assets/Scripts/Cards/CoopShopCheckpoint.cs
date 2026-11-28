@@ -6,7 +6,7 @@ using UnityEngine;
 
 public sealed partial class CoopShopCards
 {
-    [Serializable] class Checkpoint { public int version; public List<Item> items; }
+    [Serializable] class Checkpoint { public int version; public List<Item> items; public SkillSaveRecord skills; }
     [Serializable] class Item
     {
         public string id, slot;
@@ -18,12 +18,15 @@ public sealed partial class CoopShopCards
     }
     string checkpointPath;
     uint savedRevision;
-    bool checkpointInMotion;
+    long savedSkillStamp, pendingSkillStamp;
+    long SkillStamp => ((long)SkillProgress.Revision << 32) | skillCheckpointSerial;
+    bool checkpointInMotion, checkpointWithTimers;
+    float nextTimerCheckpoint;
     bool recoveredBackup;
     float nextCheckpoint;
     Task<string> pendingWrite;
     uint pendingRevision;
-    bool pendingMotion;
+    bool pendingMotion, pendingTimers;
 
     public static string SavePath(ulong owner) => Path.Combine(Application.persistentDataPath, "coop-" + owner + ".json");
     public static bool HasSave(ulong owner) => File.Exists(SavePath(owner)) || File.Exists(SavePath(owner) + ".bak");
@@ -34,12 +37,13 @@ public sealed partial class CoopShopCards
         if (resume)
         {
             List<(CoopCardMessage message, ThrownPhysicsSaveState physics)> placements = null;
+            SkillSaveRecord savedSkills = null;
             foreach (string candidate in new[] { path, path + ".bak" })
             {
                 try
                 {
                     if (!File.Exists(candidate)) continue;
-                    placements = DecodeCheckpoint(File.ReadAllText(candidate));
+                    placements = DecodeCheckpoint(File.ReadAllText(candidate), out savedSkills);
                     if (placements != null) { recoveredBackup = candidate != path; break; }
                 }
                 catch (Exception ex) when (ex is IOException || ex is ArgumentException || ex is UnauthorizedAccessException)
@@ -63,16 +67,20 @@ public sealed partial class CoopShopCards
                     Commit(m);
                 }
             }
+            if (savedSkills != null || CoopSession.InShop) SkillProgress.Restore(savedSkills);
         }
         checkpointPath = path;
         savedRevision = resume && !recoveredBackup ? revision : uint.MaxValue;
+        // Refresh legacy checkpoints after rebuilding completed rows from the restored placements.
+        savedSkillStamp = ~SkillStamp;
         return FlushCheckpoint();
     }
 
-    List<(CoopCardMessage message, ThrownPhysicsSaveState physics)> DecodeCheckpoint(string json)
+    List<(CoopCardMessage message, ThrownPhysicsSaveState physics)> DecodeCheckpoint(string json, out SkillSaveRecord skills)
     {
+        skills = null;
         var data = JsonUtility.FromJson<Checkpoint>(json);
-        if (data == null || data.version != 1 || data.items == null) return null;
+        if (data == null || (data.version != 1 && data.version != 2) || data.items == null) return null;
         var result = new List<(CoopCardMessage, ThrownPhysicsSaveState)>(data.items.Count);
         var ids = new HashSet<Guid>();
         var slots = new HashSet<Guid>();
@@ -109,6 +117,7 @@ public sealed partial class CoopShopCards
                 if (ids.Contains(pack)) return null;
                 foreach (Guid sibling in layout.Products(pack)) if (!ids.Contains(sibling)) return null;
             }
+        skills = data.skills;
         return result;
     }
 
@@ -121,27 +130,29 @@ public sealed partial class CoopShopCards
         }
         if (checkpointPath == null || Time.unscaledTime < nextCheckpoint) return;
         nextCheckpoint = Time.unscaledTime + 4f;
-        if (savedRevision == revision && !checkpointInMotion) return;
-        var data = CaptureCheckpoint(out pendingMotion);
+        bool timerRefresh = checkpointWithTimers && (Time.unscaledTime >= nextTimerCheckpoint || !RoomSkillClockRunning());
+        if (savedRevision == revision && savedSkillStamp == SkillStamp && !checkpointInMotion && !timerRefresh) return;
+        var data = CaptureCheckpoint(out pendingMotion, out pendingTimers);
         string path = checkpointPath;
         bool preserveBackup = recoveredBackup;
         pendingRevision = revision;
+        pendingSkillStamp = SkillStamp;
         pendingWrite = Task.Run(() => WriteCheckpoint(path, data, preserveBackup));
     }
 
     public bool FlushCheckpoint()
     {
         if (pendingWrite != null) FinishPendingWrite();
-        if (checkpointPath == null || (savedRevision == revision && !checkpointInMotion)) return true;
-        var data = CaptureCheckpoint(out bool moving);
-        return RecordWrite(WriteCheckpoint(checkpointPath, data, recoveredBackup), revision, moving);
+        if (checkpointPath == null || (savedRevision == revision && savedSkillStamp == SkillStamp && !checkpointInMotion && !checkpointWithTimers)) return true;
+        var data = CaptureCheckpoint(out bool moving, out bool timers);
+        return RecordWrite(WriteCheckpoint(checkpointPath, data, recoveredBackup), revision, SkillStamp, moving, timers);
     }
 
     void FinishPendingWrite()
     {
         string error = pendingWrite.GetAwaiter().GetResult();
         pendingWrite = null;
-        RecordWrite(error, pendingRevision, pendingMotion);
+        RecordWrite(error, pendingRevision, pendingSkillStamp, pendingMotion, pendingTimers);
     }
 
     static string WriteCheckpoint(string path, Checkpoint data, bool preserveBackup)
@@ -150,20 +161,35 @@ public sealed partial class CoopShopCards
         catch (Exception ex) { return ex.Message; }
     }
 
-    bool RecordWrite(string error, uint writtenRevision, bool moving)
+    bool RecordWrite(string error, uint writtenRevision, long skillStamp, bool moving, bool timers)
     {
         if (error != null) { Debug.LogError("Co-op save: " + error); return false; }
         savedRevision = writtenRevision;
+        savedSkillStamp = skillStamp;
         checkpointInMotion = moving;
+        checkpointWithTimers = timers;
+        nextTimerCheckpoint = Time.unscaledTime + 30f;
         recoveredBackup = false;
         return true;
     }
 
     // Read live transforms on the main thread before handing a detached snapshot to the writer.
-    Checkpoint CaptureCheckpoint(out bool moving)
+    Checkpoint CaptureCheckpoint(out bool moving, out bool timers)
     {
-        moving = false;
-        var data = new Checkpoint { version = 1, items = new List<Item>() };
+        moving = timers = false;
+        var data = new Checkpoint { version = 2, items = new List<Item>(), skills = SkillProgress.Capture() };
+        if (data.skills != null)
+        {
+            // Selection and the currently aimed shelf belong to each individual player.
+            data.skills.autoshelving = null;
+            for (int i = 0; i < skillLeases.Length; i++)
+            {
+                // A granted effect might already have happened on the requesting machine.
+                if (PreservePendingHandCooldown(i))
+                    data.skills.cooldowns[i] = SkillCatalog.Cooldown(i, data.skills.levels[i]);
+                timers |= data.skills.cooldowns[i] > 0f || data.skills.activeTimes[i] > 0f;
+            }
+        }
         // A series claims a shelf row in placement order. Rebuild that same order after a reload.
         var changes = new List<CoopCardMessage>(states.Values);
         changes.Sort((a, b) => a.Revision.CompareTo(b.Revision));

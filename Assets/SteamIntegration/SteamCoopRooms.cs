@@ -6,10 +6,10 @@ using Steamworks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-internal sealed class SteamCoopRooms : ICoopRooms, ICoopRoomControls, ICoopRoomInvites, ICoopMemberPortraits, ICoopVoiceSettings, IDisposable
+internal sealed class SteamCoopRooms : ICoopRooms, ICoopPlayerProfile, ICoopRoomControls, ICoopRoomInvites, ICoopMemberPortraits, ICoopVoiceSettings, IDisposable
 {
     const string ProtocolKey = "tcg_coop_protocol";
-    const string Protocol = "8";
+    const string Protocol = "11";
     const string HostKey = "tcg_host";
     const string PhaseKey = "tcg_phase";
     const string Waiting = "waiting", Playing = "playing";
@@ -36,7 +36,7 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopRoomControls, ICoopRoomI
     SteamCoopCards cards;
     SteamCoopVoice voice;
     readonly HashSet<ulong> muted = new HashSet<ulong>();
-    public bool VoiceEnabled { get; private set; } = PlayerPrefs.GetInt("coop.voice.enabled", 1) != 0;
+    public bool VoiceEnabled { get; private set; } = !GameAudioSettings.SilentQa && PlayerPrefs.GetInt("coop.voice.enabled", 1) != 0;
     public bool IsMuted(ulong id) => muted.Contains(id);
     public bool IsSpeaking(ulong id) => VoiceEnabled && !IsMuted(id) && voice?.IsSpeaking(id) == true;
     public void ToggleMute(ulong id)
@@ -47,6 +47,7 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopRoomControls, ICoopRoomI
     }
     public void SetVoiceEnabled(bool enabled)
     {
+        if (GameAudioSettings.SilentQa) return;
         VoiceEnabled = enabled;
         PlayerPrefs.SetInt("coop.voice.enabled", enabled ? 1 : 0); PlayerPrefs.Save();
         if (!enabled) voice?.SilenceAll();
@@ -66,6 +67,7 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopRoomControls, ICoopRoomI
     bool createPrivate, resume;
     CSteamID reconnect;
     public ulong LocalId => local.m_SteamID;
+    public string DisplayName => SteamFriends.GetPersonaName();
     public ulong HostId => host.m_SteamID;
     public IReadOnlyList<ulong> Players => peers;
     public bool Ready(ulong id) => id == LocalId ? locallyReady : SteamMatchmaking.GetLobbyMemberData(lobby, new CSteamID(id), "tcg_ready") == "1";
@@ -151,10 +153,9 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopRoomControls, ICoopRoomI
             if (!online) OnDisconnect();
             CoopSession.Notify();
         }
-        if (returnToMenu && !GameSceneLoader.IsLoading)
+        if (returnToMenu && CoopSession.TryReturnAfterRoomClosed())
         {
             returnToMenu = false;
-            if (GameScenes.IsActiveGameScene()) SceneManager.LoadScene(GameScenes.MainMenu);
             return;
         }
         if ((HasLobby || joinStep != JoinStep.Idle) && !CoopSession.InShop && !CoopSession.CanEnter) Leave();
@@ -321,6 +322,7 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopRoomControls, ICoopRoomI
     void OnPersonaChanged(PersonaStateChange_t change)
     {
         ulong id = change.m_ulSteamID;
+        if (id == LocalId && !InRoom) CoopSession.Notify();
         if (!peers.Contains(id)) return;
         if ((change.m_nChangeFlags & EPersonaChange.k_EPersonaChangeAvatar) != 0 && portraits.TryGetValue(id, out var old))
         {
