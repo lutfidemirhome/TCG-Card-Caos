@@ -24,6 +24,7 @@ public sealed class CoopLobbyPanel : MonoBehaviour
     CoopAvatarPreview portraitPreview;
     TMP_Text wardrobeName;
     TMP_Text wardrobePeers, wardrobePeersHeading;
+    TMP_Text wardrobeCharacter, wardrobeOutfit;
 
     public static void Install(MainMenuView menu, Button entry)
     {
@@ -142,7 +143,7 @@ public sealed class CoopLobbyPanel : MonoBehaviour
             overlay.SetActive(true);
             overlay.transform.SetAsLastSibling();
         }
-        if (wardrobe && portraitPreview && portraitPreview.isActiveAndEnabled) { UpdateWardrobeName(); return; }
+        if (wardrobe && portraitPreview && portraitPreview.isActiveAndEnabled) { RefreshWardrobe(); return; }
         if (contents)
         {
             contents.gameObject.SetActive(false);
@@ -286,8 +287,11 @@ public sealed class CoopLobbyPanel : MonoBehaviour
         MarkDirty();
     }
 
-    void UpdateWardrobeName()
+    void RefreshWardrobe()
     {
+        heading.text = T("coop.character");
+        wardrobeCharacter.text = Localization.Format(LocalizationKeys.CoopCharacterNumber, CoopAppearance.Character(draft) + 1);
+        wardrobeOutfit.text = Localization.Format(LocalizationKeys.CoopOutfitNumber, CoopAppearance.Outfit(draft) + 1);
         string name = (CoopSession.Rooms as ICoopPlayerProfile)?.DisplayName;
         wardrobeName.text = string.IsNullOrWhiteSpace(name) ? T("coop.local_player") : CoopSession.SingleLineName(name);
         var room = CoopSession.Rooms;
@@ -305,32 +309,30 @@ public sealed class CoopLobbyPanel : MonoBehaviour
 
     void DrawWardrobe()
     {
-        heading.text = T("coop.character");
         var screen = Rect("Turntable", contents, new Vector2(340, 442), new Vector2(-186, 28));
         screen.gameObject.AddComponent<RawImage>();
         portraitPreview = screen.gameObject.AddComponent<CoopAvatarPreview>();
         wardrobeName = Text(contents, "", new Vector2(665, 53), new Vector2(0, 265), 35);
-        wardrobePeersHeading = Text(contents, T("coop.members"), new Vector2(335, 30), new Vector2(185, -159), 23);
+        wardrobePeersHeading = Text(contents, "", new Vector2(335, 30), new Vector2(185, -159), 23);
+        BindCaption(wardrobePeersHeading, LocalizationKeys.CoopMembers);
         wardrobePeers = Text(contents, "", new Vector2(335, 78), new Vector2(185, -213), 24);
-        UpdateWardrobeName();
-        var character = Text(contents, "", new Vector2(252, 62), new Vector2(184, 132), 38);
-        var outfit = Text(contents, "", new Vector2(252, 62), new Vector2(184, -36), 38);
+        wardrobeCharacter = Text(contents, "", new Vector2(252, 62), new Vector2(184, 132), 38);
+        wardrobeOutfit = Text(contents, "", new Vector2(252, 62), new Vector2(184, -36), 38);
         void Change(int preset, int clothes)
         {
             int c = (CoopAppearance.Character(draft) + preset + CoopAppearance.Characters) % CoopAppearance.Characters;
             int o = (CoopAppearance.Outfit(draft) + clothes + CoopAppearance.Outfits) % CoopAppearance.Outfits;
             draft = CoopAppearance.Encode(c, o);
-            character.text = T("coop.character") + " " + (c + 1);
-            outfit.text = T("coop.outfit") + " " + (o + 1);
+            RefreshWardrobe();
             portraitPreview.Show(draft);
         }
         Button("‹", 73, 67, 98, () => Change(-1, 0));
         Button("›", 296, 67, 98, () => Change(1, 0));
         Button("‹", 73, -101, 98, () => Change(0, -1));
         Button("›", 296, -101, 98, () => Change(0, 1));
-        Text(contents, T("coop.rotate"), new Vector2(410, 46), new Vector2(-186, -223), 28);
-        Button(T(LocalizationKeys.CoopBack), -185, -306, 345, Back, backButton: true);
-        Button(T("coop.apply_look"), 185, -306, 345, () => { CoopAppearance.Save(draft); Back(); });
+        BindCaption(Text(contents, "", new Vector2(410, 46), new Vector2(-186, -223), 28), "coop.rotate");
+        BindCaption(Button("", -185, -306, 345, Back, backButton: true), LocalizationKeys.CoopBack);
+        BindCaption(Button("", 185, -306, 345, () => { CoopAppearance.Save(draft); Back(); }), "coop.apply_look");
         Change(0, 0);
     }
 
@@ -350,7 +352,7 @@ public sealed class CoopLobbyPanel : MonoBehaviour
                 MarkDirty();
             }, !sent);
         }
-        Button("Steam", 0, -113, 365, room.Invite);
+        Button(T(LocalizationKeys.CoopInviteSteam), 0, -113, 365, room.Invite);
         if (!string.IsNullOrEmpty(room.StatusKey)) Note(room.StatusKey);
         Button(T(LocalizationKeys.CoopBack), 0, -306, 340, Back, backButton: true);
     }
@@ -447,6 +449,8 @@ public sealed class CoopLobbyPanel : MonoBehaviour
     }
 
     static string T(string key) => Localization.Get(key);
+    static void BindCaption(Component control, string key) =>
+        control.GetComponentInChildren<TMP_Text>(true).gameObject.AddComponent<LocalizedText>().SetKey(key);
     void Note(string key) => Text(contents, T(key), new Vector2(790, 55), new Vector2(0, -244), 28);
 
     Button Button(string caption, float x, float y, float width, Action click, bool enabled = true, bool backButton = false)
@@ -466,7 +470,7 @@ public sealed class CoopLobbyPanel : MonoBehaviour
     TMP_Text Text(Transform parent, string value, Vector2 size, Vector2 position, float fontSize)
     {
         var label = Rect("Label", parent, size, position).gameObject.AddComponent<TextMeshProUGUI>();
-        if (menuLabel && menuLabel.font)
+        if (menuLabel && UiMenuFont.IsPrimary(menuLabel.font))
         {
             label.font = menuLabel.font;
             label.fontSharedMaterial = menuLabel.fontSharedMaterial;

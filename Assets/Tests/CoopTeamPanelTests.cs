@@ -73,6 +73,7 @@ public class CoopTeamPanelTests
         yield return new WaitForSecondsRealtime(.15f);
         var label = canvas.GetComponentInChildren<TMPro.TMP_Text>();
         Assert.That(label.text, Is.EqualTo("Guest"));
+        Assert.That(label.font, Is.SameAs(UiMenuFont.Font));
         Assert.That(label.GetComponentInChildren<RawImage>().texture, Is.Not.Null);
 
         room.ToggleMute(2);
@@ -85,6 +86,30 @@ public class CoopTeamPanelTests
         room.SetVoiceEnabled(false);
         yield return new WaitForSecondsRealtime(.15f);
         Assert.That(label.gameObject.activeSelf, Is.False);
+    }
+
+    [UnityTest]
+    public IEnumerator TeamControlsFitInEveryShippingLanguage()
+    {
+        var team = CoopTeamPanel.Create(canvas.transform);
+        var language = Localization.CurrentLanguage;
+        try
+        {
+            for (int i = 0; i < GameLanguages.Count; i++)
+            {
+                Localization.SetLanguagePreview((GameLanguage)i);
+                yield return null;
+                foreach (var button in team.GetComponentsInChildren<Button>())
+                {
+                    var label = button.GetComponentInChildren<TMPro.TMP_Text>();
+                    Assert.That(label.text, Is.EqualTo(Localization.Get(button.name)));
+                    Assert.That(label.font, Is.SameAs(UiMenuFont.Font));
+                    label.ForceMeshUpdate();
+                    Assert.That(label.isTextTruncated, Is.False, (GameLanguage)i + " / " + button.name);
+                }
+            }
+        }
+        finally { Localization.SetLanguagePreview(language); }
     }
 
     [UnityTest]

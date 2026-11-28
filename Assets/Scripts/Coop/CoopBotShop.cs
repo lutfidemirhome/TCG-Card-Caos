@@ -61,6 +61,19 @@ public sealed class CoopBotShop : MonoBehaviour
         new GameObject("Local co-op bot shop").AddComponent<CoopBotShop>();
     }
 
+    void OnEnable() { Localization.LanguageChanged += RefreshBotNames; RefreshBotNames(); }
+    void OnDisable() => Localization.LanguageChanged -= RefreshBotNames;
+
+    void RefreshBotNames()
+    {
+        for (int i = 0; i < bots.Length; i++)
+        {
+            var bot = bots[i];
+            if (bot?.View)
+                bot.View.SetPlayerName(Localization.Format(LocalizationKeys.CoopBotNumber, i + 1), CoopPlayerColors.For(bot.Id, peers), bot.Id);
+        }
+    }
+
     void Update()
     {
         if (shop == null)
@@ -105,9 +118,9 @@ public sealed class CoopBotShop : MonoBehaviour
             var view = actor.AddComponent<CoopAvatarView>();
             view.Configure(CoopAppearance.Encode((CoopAppearance.Character(CoopAppearance.Selected) + i + 1) % 4, i % CoopAppearance.Outfits));
             ulong id = peers[i + 1];
-            view.SetPlayerName(actor.name, CoopPlayerColors.For(id, peers), id);
             bots[i] = new Bot { Id = id, Agent = agent, View = view, WalkSpeed = agent.speed, Wait = Time.time + .4f * i };
         }
+        RefreshBotNames();
         shop = new CoopShopCards(1, 1, peers, (_, __) => { }, Actor);
         foreach (var entry in shop.BotLayout.Cards)
             (entry.Value.UsesPsaSlab ? slabs : cards).Add(entry.Key);

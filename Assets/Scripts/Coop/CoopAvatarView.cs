@@ -160,6 +160,7 @@ public sealed class CoopAvatarView : MonoBehaviour
             var tag = new GameObject("Player name");
             tag.transform.SetParent(transform, false);
             nameplate = tag.AddComponent<TMPro.TextMeshPro>();
+            UiMenuFont.Apply(nameplate);
             nameplate.richText = false;
             nameplate.fontSize = 1.45f;
             nameplate.textWrappingMode = TMPro.TextWrappingModes.NoWrap;

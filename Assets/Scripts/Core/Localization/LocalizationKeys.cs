@@ -5,6 +5,10 @@
 public static class LocalizationKeys
 {
     public const string CoopTitle = "coop.title";
+    public const string CoopCharacterNumber = "coop.character_number";
+    public const string CoopOutfitNumber = "coop.outfit_number";
+    public const string CoopBotNumber = "coop.bot_number";
+    public const string CoopInviteSteam = "coop.invite_steam";
     public const string CoopCreate = "coop.create";
     public const string CoopPublic = "coop.public";
     public const string CoopPrivate = "coop.private";

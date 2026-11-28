@@ -310,6 +310,20 @@ public partial class CoopShopQaPlayer : MonoBehaviour
             if (i == 1)
             {
                 var bot = FindAnyObjectByType<CoopBotShop>();
+                var language = Localization.CurrentLanguage;
+                var names = bot.GetComponentsInChildren<TextMeshPro>();
+                try
+                {
+                    for (int column = 0; column < GameLanguages.Count; column++)
+                    {
+                        Localization.SetLanguagePreview((GameLanguage)column);
+                        var expected = Enumerable.Range(1, 3).Select(n => Localization.Format(LocalizationKeys.CoopBotNumber, n));
+                        Check(names.Length == 3 && names.All(label => label.font == UiMenuFont.Font)
+                            && new HashSet<string>(names.Select(label => label.text)).SetEquals(expected), "bot names in " + (GameLanguage)column);
+                    }
+                    Record("All three bot nameplates matched the localized names and menu font in every language");
+                }
+                finally { Localization.SetLanguagePreview(language); }
                 bot.enabled = false;
                 roomSave = ResultPath("isolated-room.json");
                 Check(CoopShopCards.Active.UseCheckpoint(roomSave, false), "new room checkpoint");

@@ -92,6 +92,135 @@ public class CoopLobbyNavigationTests
         .Single(b => b.GetComponentInChildren<TMP_Text>()?.text == text);
     void Click(string key) => ButtonWith(Localization.Get(key)).onClick.Invoke();
 
+    [Test]
+    public void EveryCoopTranslationHasAllShippingLanguagesAndRenderableGlyphs()
+    {
+        var table = Resources.Load<LocalizationTable>(LocalizationTable.ResourcePath);
+        var font = UiMenuFont.Font;
+        Assert.That(font.name, Is.EqualTo("Baloo2-ExtraBold SDF"));
+        // Check dynamic glyph coverage without baking every translation into the editor's font atlases.
+        var faces = new[] { font }.Concat(font.fallbackFontAssetTable).Where(face => face != null).ToArray();
+        var checkedGlyphs = new HashSet<char>();
+        var keys = new HashSet<string>();
+        foreach (var row in table.Entries.Where(row => row.key.StartsWith("coop.")))
+        {
+            Assert.That(keys.Add(row.key), Is.True, row.key);
+            Assert.That(row.values.Length, Is.EqualTo(GameLanguages.Count), row.key);
+            for (int i = 0; i < GameLanguages.Count; i++)
+            {
+                string context = row.key + " / " + (GameLanguage)i;
+                Assert.That(string.IsNullOrWhiteSpace(row.values[i]), Is.False, context);
+                string text = table.Get(row.key, (GameLanguage)i);
+                if (row.key == LocalizationKeys.CoopBotNumber || row.key == LocalizationKeys.CoopCharacterNumber ||
+                    row.key == LocalizationKeys.CoopOutfitNumber)
+                    Assert.That(string.Format(text, 3), Does.Contain("3"), context);
+                foreach (char glyph in text)
+                    if (!char.IsWhiteSpace(glyph) && checkedGlyphs.Add(glyph))
+                        Assert.That(font.HasCharacter(glyph, searchFallbacks: true) || faces.Any(face =>
+                            face.atlasPopulationMode == AtlasPopulationMode.Dynamic && face.sourceFontFile && face.sourceFontFile.HasCharacter(glyph)),
+                            Is.True, context + " U+" + ((int)glyph).ToString("X4"));
+            }
+        }
+        Assert.That(keys, Does.Contain(LocalizationKeys.CoopTitle));
+    }
+
+    [UnityTest]
+    public IEnumerator RoomControlsUseTranslatedCaptionsThatFit()
+    {
+        var original = Localization.CurrentLanguage;
+        var overlay = menu.GetComponentInChildren<CoopLobbyPanel>().transform.Find("Co-op");
+        IEnumerator CheckScreen(params string[] keys)
+        {
+            for (int i = 0; i < GameLanguages.Count; i++)
+            {
+                Localization.SetLanguagePreview((GameLanguage)i);
+                yield return null;
+                var labels = overlay.GetComponentsInChildren<TMP_Text>();
+                foreach (var key in keys)
+                    Assert.That(labels.Any(label => label.text == Localization.Get(key)), Is.True, key + " / " + (GameLanguage)i);
+                foreach (var label in labels)
+                {
+                    Assert.That(label.font, Is.SameAs(UiMenuFont.Font), label.text);
+                    label.ForceMeshUpdate();
+                    Assert.That(label.isTextTruncated, Is.False, (GameLanguage)i + " / " + label.text);
+                }
+            }
+        }
+        try
+        {
+            yield return CheckScreen(LocalizationKeys.CoopTitle, "coop.character", "coop.browse", "coop.room_code", LocalizationKeys.CoopCreate);
+            Click(LocalizationKeys.CoopCreate);
+            yield return CheckScreen(LocalizationKeys.CoopPublic, LocalizationKeys.CoopPrivate, LocalizationKeys.CoopOptionalPassword);
+            Click(LocalizationKeys.CoopBack);
+            yield return null;
+            room.RequiresPassword = true;
+            Click("coop.browse");
+            yield return CheckScreen("coop.browse", LocalizationKeys.CoopRefresh);
+            ButtonWith("Public shop   1 / 4 · " + Localization.Get(LocalizationKeys.CoopLocked)).onClick.Invoke();
+            yield return CheckScreen(LocalizationKeys.CoopPassword, LocalizationKeys.CoopLocked, LocalizationKeys.CoopJoin);
+        }
+        finally { Localization.SetLanguagePreview(original); }
+    }
+
+    [UnityTest]
+    public IEnumerator MultiplayerAndWardrobeFollowEveryLanguageWithTheMenuFont()
+    {
+        var original = Localization.CurrentLanguage;
+        try
+        {
+            Click("coop.browse");
+            yield return null;
+            ButtonWith("Public shop   1 / 4").onClick.Invoke();
+            yield return null;
+            Click("coop.character");
+            yield return null;
+            var preview = menu.GetComponentInChildren<CoopAvatarPreview>();
+            var arrows = menu.GetComponentsInChildren<Button>()
+                .Where(b => b.GetComponentInChildren<TMP_Text>()?.text == "›")
+                .OrderByDescending(b => ((RectTransform)b.transform).anchoredPosition.y).ToArray();
+            foreach (var arrow in arrows) arrow.onClick.Invoke();
+            int character = (CoopAppearance.Character(CoopAppearance.Selected) + 1) % CoopAppearance.Characters + 1;
+            int outfit = (CoopAppearance.Outfit(CoopAppearance.Selected) + 1) % CoopAppearance.Outfits + 1;
+            for (int i = 0; i < GameLanguages.Count; i++)
+            {
+                Localization.SetLanguagePreview((GameLanguage)i);
+                yield return null;
+                Assert.That(menu.GetComponentInChildren<CoopAvatarPreview>(), Is.SameAs(preview));
+                Assert.That(ButtonWith(Localization.Get(LocalizationKeys.CoopTitle)), Is.Not.Null);
+                var labels = menu.GetComponentInChildren<CoopLobbyPanel>().transform.Find("Co-op").GetComponentsInChildren<TMP_Text>();
+                var captions = labels.Select(label => label.text).ToArray();
+                foreach (string key in new[] { "coop.character", "coop.members", "coop.rotate", "coop.apply_look", LocalizationKeys.CoopBack })
+                    Assert.That(captions, Does.Contain(Localization.Get(key)), key + " / " + (GameLanguage)i);
+                Assert.That(captions, Does.Contain(Localization.Format(LocalizationKeys.CoopCharacterNumber, character)));
+                Assert.That(captions, Does.Contain(Localization.Format(LocalizationKeys.CoopOutfitNumber, outfit)));
+                Assert.That(captions, Does.Contain(room.DisplayName));
+                Assert.That(captions, Does.Contain(room.Members[0]));
+                foreach (var label in labels)
+                {
+                    Assert.That(label.font, Is.SameAs(UiMenuFont.Font), label.text);
+                    label.ForceMeshUpdate();
+                    Assert.That(label.isTextTruncated, Is.False, (GameLanguage)i + " / " + label.text);
+                }
+            }
+            Click(LocalizationKeys.CoopBack);
+            yield return null;
+            Click(LocalizationKeys.CoopInvite);
+            yield return null;
+            for (int i = 0; i < GameLanguages.Count; i++)
+            {
+                Localization.SetLanguagePreview((GameLanguage)i);
+                yield return null;
+                var button = ButtonWith(Localization.Get(LocalizationKeys.CoopInviteSteam));
+                var caption = button.GetComponentInChildren<TMP_Text>();
+                caption.ForceMeshUpdate();
+                Assert.That(caption.font, Is.SameAs(UiMenuFont.Font));
+                Assert.That(caption.isTextTruncated, Is.False, caption.text);
+                Assert.That(ButtonWith("Friend"), Is.Not.Null);
+            }
+        }
+        finally { Localization.SetLanguagePreview(original); }
+    }
+
     [UnityTest]
     public IEnumerator WardrobeSavesOnlyOnConfirmAndReopensFromLobby()
     {
