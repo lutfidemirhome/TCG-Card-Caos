@@ -9,7 +9,7 @@ using UnityEngine.SceneManagement;
 internal sealed class SteamCoopRooms : ICoopRooms, ICoopPlayerProfile, ICoopRoomControls, ICoopRoomInvites, ICoopMemberPortraits, ICoopVoiceSettings, IDisposable
 {
     const string ProtocolKey = "tcg_coop_protocol";
-    const string Protocol = "14";
+    const string Protocol = "16";
     const string HostKey = "tcg_host";
     const string PhaseKey = "tcg_phase";
     const string Waiting = "waiting", Playing = "playing";
@@ -35,6 +35,7 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopPlayerProfile, ICoopRoom
     readonly HashSet<ulong> requestedProfiles = new HashSet<ulong>();
     SteamCoopCards cards;
     SteamCoopVoice voice;
+    bool drainPreviousVoice;
     readonly HashSet<ulong> muted = new HashSet<ulong>();
     public bool VoiceEnabled { get; private set; } = !GameAudioSettings.SilentQa && PlayerPrefs.GetInt("coop.voice.enabled", 1) != 0;
     public bool IsMuted(ulong id) => muted.Contains(id);
@@ -192,7 +193,11 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopPlayerProfile, ICoopRoom
                 EndRoom("coop.host_connection_lost");
                 return;
             }
-            voice ??= new SteamCoopVoice(lobby.m_SteamID, LocalId, HostId, shopPeers, IsMuted);
+            if (voice == null)
+            {
+                voice = new SteamCoopVoice(lobby.m_SteamID, LocalId, HostId, shopPeers, IsMuted, drainPreviousVoice);
+                drainPreviousVoice = false;
+            }
             voice.Tick(VoiceEnabled);
         }
     }
@@ -670,7 +675,11 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopPlayerProfile, ICoopRoom
         portraits.Clear();
         requestedProfiles.Clear();
         locallyReady = startRequested = false;
-        voice?.Dispose();
+        if (voice != null)
+        {
+            drainPreviousVoice = voice.CapturePending;
+            voice.Dispose();
+        }
         voice = null;
         cards?.Dispose();
         cards = null;

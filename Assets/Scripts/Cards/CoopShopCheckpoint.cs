@@ -12,6 +12,7 @@ public sealed partial class CoopShopCards
         public string id, slot;
         public Vector3 position;
         public Quaternion rotation;
+        public ulong placedBy;
         public bool physicalPose;
         public bool keyUsed;
         public ThrownPhysicsSaveState physics;
@@ -110,6 +111,8 @@ public sealed partial class CoopShopCards
             {
                 if (!Guid.TryParse(item.slot, out m.Slot) || !layout.CanRestorePlacement(id, m.Slot) || !slots.Add(m.Slot)) return null;
                 m.Action = CoopCardAction.OnShelf;
+                m.Actor = item.placedBy;
+                m.PlacementCredit = (byte)(item.placedBy == 0 ? 0 : 1);
             }
             if (item.physics != null && item.physics.isSimulating)
             {
@@ -224,6 +227,7 @@ public sealed partial class CoopShopCards
             moving |= physics != null && !physics.isSleeping;
             data.items.Add(new Item { id = m.Card.ToString("N"), position = p, rotation = q, physics = physics,
                 physicalPose = m.PhysicalPose != 0 && (m.Action == CoopCardAction.Flight || m.Action == CoopCardAction.Ground),
+                placedBy = m.Action == CoopCardAction.OnShelf && m.PlacementCredit == 1 ? m.Actor : 0,
                 slot = m.Action == CoopCardAction.OnShelf ? m.Slot.ToString("N") : null });
         }
         return data;

@@ -8,7 +8,7 @@ Runs UI steps in the isolated, muted QA player without using the desktop mouse o
 .DESCRIPTION
 Steps run from a fresh main menu. Use buttons to list clickable names and captions, click:<name or caption>
 to press one, tap:x,y to press a button using PNG coordinates from the top left, capture for a PNG,
-or shop from the main menu to enter with three bots. Results are in
+shop to enter with three bots, standings to verify their first placement and ranking, or pause for the pause menu. Results are in
 Library/BackgroundUnity. Build with Tools/Co-op QA/Build isolated Windows player after changing game code.
 #>
 [CmdletBinding()]
@@ -18,7 +18,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 foreach ($step in $Steps) {
-    if ($step -cnotmatch '^(buttons|capture|shop|click:[^\r\n]+|tap:\d{1,5},\d{1,5})\z') { throw "Unknown step: $step" }
+    if ($step -cnotmatch '^(buttons|capture|shop|standings|pause|click:[^\r\n]+|tap:\d{1,5},\d{1,5})\z') { throw "Unknown step: $step" }
 }
 $data = Join-Path (Split-Path $QAPlayer) (([IO.Path]::GetFileNameWithoutExtension($QAPlayer)) + '_Data')
 $version = Join-Path $data 'background-qa.version'

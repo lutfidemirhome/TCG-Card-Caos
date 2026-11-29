@@ -528,6 +528,46 @@ public sealed class CoopAvatarTests
             Is.EquivalentTo(new[] { "Breathing Idle", "Walking", "Jogging" }));
     }
 
+    [UnityTest]
+    public IEnumerator CardFanIsPinchedBetweenTheThumbAndIndexForEveryCharacter()
+    {
+        var actor = new GameObject("Observed card carrier");
+        var view = actor.AddComponent<CoopAvatarView>();
+        var anchor = CoopHeldAnchor.Create("Observed card");
+        try
+        {
+            for (int character = 0; character < CoopAppearance.Characters; character++)
+            {
+                view.Configure(CoopAppearance.SavedAppearance(character));
+                var rig = view.Model.GetComponentInChildren<Animator>();
+                anchor.Follow(actor.transform);
+                foreach (float halfDepth in new[] { .0008f, .004f, .012f, .036f })
+                {
+                    int count = halfDepth < .002f ? 1 : halfDepth < .01f ? 5 : 15;
+                    anchor.SetFanSlot(0, count, halfDepth - .001f, halfDepth);
+                    actor.transform.rotation = Quaternion.Euler(0, character * 49 + count, 0);
+                    yield return null;
+                    yield return null;
+                    Vector3 Pad(HumanBodyBones bone)
+                    {
+                        var distal = rig.GetBoneTransform(bone);
+                        return view.Grip.InverseTransformPoint(Vector3.Lerp(distal.position, distal.GetChild(0).position, .72f));
+                    }
+                    var thumb = Pad(HumanBodyBones.RightThumbDistal);
+                    var index = Pad(HumanBodyBones.RightIndexDistal);
+                    string pose = $"character {character}, {count} cards; thumb {thumb:F3}, index {index:F3}";
+                    Assert.That(index.z - halfDepth, Is.InRange(.001f, .012f), pose);
+                    Assert.That(-thumb.z - halfDepth, Is.InRange(.0001f, .014f), pose);
+                    Assert.That(Mathf.Abs(thumb.x), Is.LessThan(.045f), pose);
+                    Assert.That(Mathf.Abs(index.x), Is.LessThan(.045f), pose);
+                    Assert.That(view.Grip.InverseTransformPoint(rig.GetBoneTransform(HumanBodyBones.RightHand).position).y,
+                        Is.LessThan(-.025f), "wrist below the cards: " + pose);
+                }
+            }
+        }
+        finally { Object.DestroyImmediate(anchor.gameObject); Object.DestroyImmediate(actor); }
+    }
+
     [Test]
     public void WardrobeSwapKeepsTheGripAndRepeatedPosesReuseTheModel()
     {

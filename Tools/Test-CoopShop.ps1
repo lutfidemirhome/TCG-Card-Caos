@@ -6,7 +6,7 @@ Runs shop regressions in isolated, muted Windows players. Build the player with 
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('store','gallery','legacy','hands','render-tour','endurance','finish-shop','upper-shop','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa','dense-seed','dense-join','dense-resume','aim-shop','busy-empty','busy-full','throw-shop')]
+    [ValidateSet('store','gallery','legacy','hands','aisle','render-tour','endurance','finish-shop','upper-shop','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa','dense-seed','dense-join','dense-resume','aim-shop','busy-empty','busy-full','throw-shop','skills')]
     [string[]]$Cases = @('store','gallery','legacy','upper-shop','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa'),
     [string]$PlayerPath = (Join-Path $env:TEMP 'TCGCoopShopQA/player/CoopShopQA.exe'),
     [string]$FixtureDirectory
@@ -26,7 +26,7 @@ if ($FixtureDirectory) {
 }
 
 function Start-Peer($number, $scenario, $folder) {
-    $width, $height = if ($scenario -in @('busy-empty','busy-full')) { 1920, 1080 } elseif ($scenario -in @('endurance','hands')) { 1280, 720 } else { 800, 450 }
+    $width, $height = if ($scenario -in @('busy-empty','busy-full')) { 1920, 1080 } elseif ($scenario -in @('endurance','hands','aisle')) { 1280, 720 } else { 800, 450 }
     $arguments = @('-force-d3d11', '-screen-width', "$width", '-screen-height', "$height",
         '-coop-qa-case', $scenario, '-coop-qa-dir', $folder, '-coop-qa-peer', "$number",
         '-logFile', (Join-Path $folder "$scenario-$number.log"))
@@ -60,7 +60,7 @@ $failed = @()
 foreach ($scenario in ($Cases | Select-Object -Unique)) {
     $folder = [IO.Directory]::CreateDirectory((Join-Path $run $scenario)).FullName
     $processes = @()
-    $singlePlayerTest = $scenario -in @('store','gallery','legacy','hands','render-tour','endurance','finish-shop','dense-seed','aim-shop')
+    $singlePlayerTest = $scenario -in @('store','gallery','legacy','hands','aisle','render-tour','endurance','finish-shop','dense-seed','aim-shop')
     $numbers = if ($singlePlayerTest) { 1 } else { 1..4 }
     $saveLock = $null
     $ownsSaveLock = $false

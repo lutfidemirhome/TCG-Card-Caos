@@ -138,6 +138,8 @@ public partial class CoopShopQaPlayer : MonoBehaviour
             yield return BackgroundSteps();
         else if (mode == "gallery")
             yield return WalkGallery();
+        else if (mode == "aisle")
+            yield return GalleryPassing();
         else if (mode == "hands")
             yield return VisibleRemoteHand();
         else if (mode == "render-tour")
@@ -152,6 +154,8 @@ public partial class CoopShopQaPlayer : MonoBehaviour
             yield return UpperShop();
         else if (mode == "full-shop")
             yield return FullScene();
+        else if (mode == "skills")
+            yield return SharedShopSkills();
         else if (mode == "dense-join" || mode == "dense-resume")
             yield return DenseRoom();
         else if (mode == "aim-shop")

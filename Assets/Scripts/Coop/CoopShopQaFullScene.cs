@@ -105,7 +105,7 @@ public partial class CoopShopQaPlayer
             foreach (int type in new[] { 0, 1, 2 })
             {
                 var item = cards.First(p => type == 0 ? !p.Value.UsesPsaSlab : p.Value.UsesPsaSlab && p.Value.IsJapanesePsa == (type == 2));
-                var seat = layout.Slots.OrderBy(p => p.Key).First(p => p.Value.CanPlace(item.Value));
+                var seat = layout.Slots.OrderBy(p => p.Key).First(p => p.Value.CanPlace(item.Value) && p.Value.CorrectFor(item.Value));
                 bodies[2].position = item.Value.transform.position;
                 Check(net.BotAction(2, CoopCardAction.Take, item.Key), "pickup type " + type);
                 bodies[2].position = seat.Value.Position;
@@ -158,6 +158,7 @@ public partial class CoopShopQaPlayer
         while (states.Values.Count(s => s.Action == CoopCardAction.OnShelf) < 3 ||
             states.Values.Count(s => s.Action == CoopCardAction.Held && s.Actor == 3) != 5 ||
             !states.Values.Any(s => s.Revision >= targetRevision)) yield return null;
+        Check(net.CorrectPlacements(2) == 3 && net.CorrectPlacements(3) == 0, "three correct placements and no credit for opening a pack, including after rejoin");
         BeginPhase("verify personal hand and shelf poses");
         var handCards = new List<WorldCard>();
         do { yield return null; handCards.Clear(); localHand.CopyHeldCards(handCards); } while (handCards.Count != (peer == 3 ? 5 : 0));
@@ -181,7 +182,23 @@ public partial class CoopShopQaPlayer
         WriteMarker("full-digest-" + peer, digest);
         yield return WaitForPeers("full-digests");
         Check(peers.All(id => File.ReadAllText(ResultPath("full-digest-" + id)) == digest), "full shop replica mismatch");
-        Record("verified three real displays, five Japanese products, hand capacity, reconnect and identical shop state");
+        BeginPhase("credit a revealed Japanese card to its owner on all four peers");
+        var product = states.Values.Where(m => m.Action == CoopCardAction.Held && m.Actor == 3)
+            .OrderBy(m => m.Card).Select(m => net.BotLayout.Cards[m.Card]).First();
+        var destination = net.BotLayout.Slots.OrderBy(p => p.Key)
+            .First(p => p.Value.CanPlace(product) && p.Value.CorrectFor(product));
+        if (peer == 3) StandNear(destination.Value.Position);
+        else bodies[3].position = destination.Value.Position;
+        yield return WaitForPeers("at-product-display");
+        if (peer == 3)
+        {
+            var slot = net.BotLayout.SlotIds.First(p => p.Value == destination.Key).Key;
+            Check(net.RequestShelf(product, slot), "guest places revealed card");
+        }
+        while (net.CorrectPlacements(3) == 0) yield return null;
+        Check(net.CorrectPlacements(2) == 3 && net.CorrectPlacements(3) == 1, "independent player totals");
+        yield return WaitForPeers("ranked-pack-product");
+        Record("verified three displays, five Japanese products, returning player and individual standings 3/1/0/0");
         if (peer == 1)
         {
             BeginPhase("host exit confirmation in the authored pause menu");

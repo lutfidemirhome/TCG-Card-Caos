@@ -16,7 +16,6 @@ public sealed partial class CoopShopCards
     readonly Func<int, float> applyHandSkill;
     uint localAssembleRun;
     readonly CoopCardMessage[] lastHandResults = new CoopCardMessage[SkillCatalog.Count];
-    static bool IsHandSkill(int skill) => skill == (int)CardSkill.Sort || skill == (int)CardSkill.Assemble;
 
     void SelectSkillHands(SkillLease lease)
     {
@@ -49,7 +48,7 @@ public sealed partial class CoopShopCards
     void ApplyHandGrant(CoopCardMessage grant)
     {
         int skill = grant.PhysicalPose;
-        if (!IsHandSkill(skill) || grant.Card != stream) return;
+        if (grant.Card != stream) return;
         var result = lastHandResults[skill];
         if (grant.Request < result.Request) return;
         if (grant.Request == result.Request) { SendHandResult(result); return; }
@@ -98,7 +97,7 @@ public sealed partial class CoopShopCards
             PublishSkill(skill);
         }
         foreach (var participant in lease.Hands.Values) if (!participant.Done) return;
-        FinishSkill(skill, lease.Charged ? 0f : -1f);
+        FinishSkill(skill);
     }
 
     void InterruptHand(int skill, ulong actor)

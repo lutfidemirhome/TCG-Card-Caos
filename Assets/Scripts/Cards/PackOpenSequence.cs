@@ -40,6 +40,19 @@ public static class PackOpenSequence
     const float RevealBackdropFadeInDuration = 0.12f / OpeningSpeed;
     const float RevealBackdropFadeOutDuration = 0.32f / OpeningSpeed;
 
+    const float RowSettleFactor = .12f;
+
+    // An observing bot has no reveal camera. Use the same beats before it can press collect.
+    internal static float TimeUntilCollect(PlayerCardHand hand, int count)
+    {
+        int gaps = Mathf.Max(0, count - 1);
+        float duration = hand.OpenSequenceDuration / OpeningSpeed;
+        return PackMoveToRevealDuration + hand.OpenPackAnticipationHold / OpeningSpeed + PackPostShakePause
+            + duration * (PackRevealSettleDurationFactor + PackDriftDurationFactor + RowSettleFactor)
+            + count * (CardEjectDuration + FlipDuration + FlipRevealPopDuration)
+            + gaps * (CardEjectStagger + FlipStagger + RevealWaveStagger) + RevealWavePulseDuration;
+    }
+
     // Opening spans many frames. Before all five cards exist, saves retain the unopened
     // pack and omit partial previews. After the commit, saves contain all five held cards.
     static PlayerCardHand _pendingOwner;
@@ -274,7 +287,7 @@ public static class PackOpenSequence
             revealCards,
             revealSparkles);
 
-        float settleDuration = duration * 0.12f;
+        float settleDuration = duration * RowSettleFactor;
         elapsed = 0f;
         while (elapsed < settleDuration)
         {

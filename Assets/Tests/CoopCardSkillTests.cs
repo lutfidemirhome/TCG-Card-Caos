@@ -57,11 +57,17 @@ public sealed class CoopCardSkillTests
 
     static Guid Id(WorldCard card) => Guid.Parse(PersistentId.Resolve(card));
 
-    [TestCase(false)]
-    [TestCase(true)]
-    public void SharedSortRunsOnceOnEachReadyHandAndChargesOnlyForAnEligibleHand(bool guestHasCards)
+    [TestCase(CardSkill.Sort, false)]
+    [TestCase(CardSkill.Sort, true)]
+    [TestCase(CardSkill.ShelfGuide, false)]
+    [TestCase(CardSkill.ShelfGuide, true)]
+    [TestCase(CardSkill.Insight, false)]
+    [TestCase(CardSkill.Insight, true)]
+    [TestCase(CardSkill.Autoshelving, false)]
+    [TestCase(CardSkill.Autoshelving, true)]
+    public void EmptyInitiatorCanUseAnEligibleTeammatesHandOnce(CardSkill ability, bool guestHasCards)
     {
-        int skill = (int)CardSkill.Sort, hostCalls = 0, guestCalls = 0;
+        int skill = (int)ability, hostCalls = 0, guestCalls = 0;
         var fromGuest = new List<CoopCardMessage>();
         using var guestRoom = new CoopShopCards(Guest, Host, new[] { Host, Guest, Other },
             (_, value) => fromGuest.Add(value), _ => root.transform,
@@ -81,7 +87,7 @@ public sealed class CoopCardSkillTests
         Assert.That(hostCalls, Is.EqualTo(1));
         room.Receive(Other, new CoopCardMessage { Action = CoopCardAction.Sync, Card = Guid.NewGuid(), Request = 4 });
         Assert.That(sent.Any(x => x.peer == Other && x.packet.Action == CoopCardAction.SkillHandGrant), Is.False,
-            "Joining during an ongoing Sort does not replay it");
+            "Joining during an ongoing skill does not replay the original button press");
         guestRoom.Receive(Host, grant);
         guestRoom.Receive(Host, grant);
         Assert.That(guestCalls, Is.EqualTo(1));
@@ -89,6 +95,7 @@ public sealed class CoopCardSkillTests
         Assert.That(results.Length, Is.EqualTo(2));
         foreach (var result in results) room.Receive(Guest, result);
         Assert.That(SkillProgress.Cooldown(skill) > 0f, Is.EqualTo(guestHasCards));
+        Assert.That(SkillProgress.ActiveTime(skill), Is.EqualTo(guestHasCards && ability != CardSkill.Sort ? SkillCatalog.Effect(skill, 1) : 0));
     }
 
     [Test]

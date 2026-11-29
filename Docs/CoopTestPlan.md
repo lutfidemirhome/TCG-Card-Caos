@@ -2,6 +2,8 @@
 
 Unity Editor'de ana menüden **Multiplayer → Karakter** ekranını aç. Steam bağlantısı olan oyuncu burada kendi profil adını, bir odadaysa diğer üyelerin adlarını da görür. Çevrimdışı seçim ekranında yerel oyuncu etiketi kullanılır. Karakter ve kıyafeti seç, önizlemeyi fareyle çevir ve **Kaydet** düğmesine bas.
 
+Co-op mağazasında sağ üstteki sıralamayı L ile küçültüp aç. V ile konuşma sırasında küçük görünümde oyuncu adı ve mikrofon simgesini kontrol et. Esc → Oyuncular ekranında bir kişiyi ve tüm sesli sohbeti ayrı ayrı susturup aç. Sessiz yerel sürümde `Tools/Invoke-BackgroundUnity.ps1 -Steps shop,standings,capture,pause,click:Button_Load,capture` dört oyuncuyu, sıralamayı ve menüye erişimi doğrular. `full-shop` senaryosu kartı yerleştiren kişinin sayısını ev sahibinde, misafirlerde ve yeniden bağlanan oyuncuda karşılaştırır.
+
 **3 botla test** birinci şahıs oyuncuyu ve üç isimli botu aynı mağazaya yerleştirir. Botlar yerdeki kartlara yürür, onları alır, normal kartları uygun rafa ve PSA kartlarını uygun dolap yuvasına taşır. Paket açan bot, çıkan kartları sırayla yerleştirir. Botlar merdivenle kat değiştirir. Bu yerel odanın ilerlemesi geçicidir. Bağımsız test sürümünde aynı odayı etkinleştirmek için derlemeye `TCG_COOP_SIMULATION` sembolünü ekle.
 
 1. Windows oyuncu sürümünde mağazayı gez, merdivenle üst kata çık ve kare sürelerini ölç.
@@ -11,6 +13,10 @@ Unity Editor'de ana menüden **Multiplayer → Karakter** ekranını aç. Steam 
 5. Elinde kart, paket veya anahtar olan oyuncunun bağlantısını kesip yeniden bağla. Eşyaların sahipliğini kontrol et.
 6. Sesli sohbette bir oyuncuyu ve tüm oyuncuları susturmayı, sesi yeniden açmayı ve konuşma göstergesini doğrula. Sesli son dinleme testini Steam teslimine ayır.
 7. 45–60 dakikalık oturumun sonunda kaydet, tekrar yükle ve oda ilerlemesini karşılaştır.
+
+Dört ayrı yerel oyuncuda ana ve yan becerileri sınamak için sessiz Windows test sürümünde `./Tools/Test-CoopShop.ps1 -Cases skills` çalıştır. Oyuncular sırayla dört sandığı açar, ev sahibi ve bir misafir ayrı ayrı Shift ve Space kullanır. Altı tamamlanmış rafı temsil eden test kaydıyla beş ortak puan kazanılır. Farklı oyuncular beş ana beceriyi satın alır ve kendi kısayolunun çağırdığı oyun kodundan kullanır. Her oyuncu kendi elinde sıralamayı, kart toplamayı, aktif süreleri ve ortak bekleme süresini kontrol eder.
+
+Sesli sohbeti mikrofon veya hoparlör açmadan denemek için proje kökünde `dotnet run --project Tools/tests/voice/Voice.csproj --artifacts-path Library/VoiceTests` çalıştır. İki farklı konuşma kullanmak için komutun sonuna `-- birinci.wav ikinci.wav` ekle. Girdiler 24 kHz, 16 bit, mono PCM biçimindedir. Oyun sesi yönlendirir ve oynatma tamponunu doldurur. Test, Steam ses kodlayıcısını ve ses aygıtlarını taklit eder, her alıcıdaki örnekleri kaynakla karşılaştırır. Gerçek mikrofon ve Steam kodlayıcısı iki hesaplı son provada denenir.
 
 Editörde Play başlangıç sahnesini `Assets/Scenes/MenuScene.unity` olarak ayarla ve mağazaya ana menüden gir. Yerel simülasyonu sessiz çalıştır ve Unity Console’u kontrol et. Test bitince Play’den çık. Mağaza yerleşimi üzerinde çalışırken `CoopShop` sahnesini düzenlemeye açık bırak. Diğer testlerden sonra `MenuScene` sahnesine dön. İki gerçek Steam hesabıyla uçtan uca testi yayından önce yap.
 
@@ -78,4 +84,5 @@ Tekrar çalıştırmak için Edit modunda Unity menüsünden **Tools → Co-op Q
 - **1080p merdiven ölçümü.** `./Tools/Test-CoopShop.ps1 -Cases busy-empty,busy-full -FixtureDirectory <dense-seed-koşu-klasörü>` aynı kartları, paketi ve merdiven rotasını kullanır. Dört yerel süreçten biri 1920 × 1080 oyun kamerasını çizer. İki karakter zıt yönde ilerlerken biri 15 kart taşır, üçüncü karakter paketi açıp beş kartı alır. Her senaryonun `frames-1080p.csv` dosyası ortancayı, P95, P99 ve en uzun kareyi milisaniye olarak verir. Süreye GPU çizimini beklemek de dahildir.
 
 - **Dört katlı mağaza.** `gallery` üçüncü ve dördüncü kattaki 79 farklı Japonca raf kategorisini, her serideki kart numaralarını ve 4.780 fiziksel kartın her birinin ayrı, kullanılabilir bir tanımı olduğunu doğrular. Giriş katındaki kart yığınına katılan kartlar da bu sayıdadır.
-- **Takım arkadaşının eli.** `hands` testinde gözlemci bir botun gerçek kartlarını yerden avucuna kadar izler. Temel kapasitede 11. kart reddedilir. İki ortak kapasite yükseltmesiyle 15 kart görünür ve 16. kart reddedilir. Bot bir kart attığında 14 kart elde kalır. Test, atılan kartın elden ayrılıp ilerlediğini ölçer. Bir, beş, on beş ve atıştan sonra on dört kartlık ellerin görüntülerini yazar.
+- **Takım arkadaşının eli.** `hands` testinde gözlemci bir botun gerçek kartlarını yerden avucuna kadar izler. Temel kapasitede 11. kart reddedilir. İki ortak kapasite yükseltmesiyle 15 kart görünür ve 16. kart reddedilir. Bot bir kart attığında 14 kart elde kalır. Test, atılan kartın elden ayrılıp ilerlediğini ölçer. Bir, beş, on beş ve atıştan sonra on dört kartlık ellerin görüntülerini yazar. Tek kart, beş kart ve dolu el ayrıca iki açıdan yakından görüntülenir.
+- **Karşılıklı geçiş.** `aisle` normal mağaza menüsünden üç botla başlar. Merdiveni ve iki üst galeriyi karşılıklı yürüyen iki botun bitirmesini, aralarındaki en küçük mesafeyi ve düz yolda oyuncuyla aynı hıza ulaştıklarını kontrol eder. İki üst katın dolap önlerini ayrıca görüntüler.

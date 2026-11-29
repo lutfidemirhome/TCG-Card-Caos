@@ -55,6 +55,31 @@ public partial class CoopShopQaPlayer
                 Check(button && button.IsInteractable(), $"No clickable button at {x},{y}.");
                 ClickButton(button, position);
             }
+            else if (step == "standings")
+            {
+                var shop = CoopShopCards.Active;
+                var roster = CoopSession.ShopRoster;
+                Check(shop != null && roster != null && roster.Players.Count == 4, "four shop players");
+                while (roster.Players.Sum(id => shop.CorrectPlacements(id)) == 0) yield return null;
+                yield return new WaitForSecondsRealtime(.25f);
+                var hud = FindAnyObjectByType<CoopSpeakingHud>();
+                hud.ToggleExpanded();
+                yield return new WaitForSecondsRealtime(.15f);
+                Check(!hud.GetComponentsInChildren<TMP_Text>().Any(t => t.name == "Name"), "quiet collapsed standings");
+                hud.ToggleExpanded();
+                yield return new WaitForSecondsRealtime(.15f);
+                var labels = hud.GetComponentsInChildren<TMP_Text>();
+                var title = labels.Single(t => t.name == "Heading" && t.transform.parent.name == "Co-op standings");
+                title.ForceMeshUpdate();
+                Check(!title.isTextTruncated && title.textInfo.characterInfo.Take(title.textInfo.characterCount).Any(c => c.isVisible),
+                    "the standings title and L shortcut are visible");
+                foreach (var name in roster.Members)
+                    Check(labels.Any(label => label.text == name), "visible standings row: " + name);
+                var scores = labels.Where(label => label.name == "Cards").Select(label => int.Parse(label.text)).ToArray();
+                Check(scores.SequenceEqual(roster.Players.Select(shop.CorrectPlacements).OrderByDescending(n => n)), "ranked live totals");
+            }
+            else if (step == "pause")
+                FindAnyObjectByType<InGamePauseView>(FindObjectsInactive.Include).Show();
             else if (step == "shop")
                 yield return Enter("coop");
             else

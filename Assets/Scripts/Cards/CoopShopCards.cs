@@ -9,7 +9,7 @@ public enum CoopCardAction : byte { Sync, Take, Collect, Throw, Shelve, OpenPack
 public struct CoopCardMessage
 {
     public CoopCardAction Action;
-    public byte PhysicalPose, Snapshot;
+    public byte PhysicalPose, Snapshot, PlacementCredit;
     public Guid Card, Slot;
     public ulong Actor;
     public uint Revision, Request, SkillRun;
@@ -65,6 +65,15 @@ public sealed partial class CoopShopCards : IDisposable
     int reservations;
     float nextSync, nextRetry, nextDogPose;
     uint dogSequence;
+    readonly Dictionary<ulong, int> placedByPlayer = new Dictionary<ulong, int>();
+    public int CorrectPlacements(ulong actor) => placedByPlayer.TryGetValue(actor, out int count) ? count : 0;
+
+    void CountPlacement(CoopCardMessage state, int delta)
+    {
+        if (state.Actor != 0 && state.Action == CoopCardAction.OnShelf && state.PlacementCredit == 1)
+            placedByPlayer[state.Actor] = CorrectPlacements(state.Actor) + delta;
+    }
+
     public static CoopShopCards Active { get; private set; }
 #if UNITY_EDITOR || TCG_COOP_SIMULATION
     internal CoopShopLayout BotLayout => layout;
@@ -490,6 +499,8 @@ public sealed partial class CoopShopCards : IDisposable
                     if (m.PhysicalPose != 0 && (SkillProgress.ActiveTime((int)CardSkill.Autoshelving) <= 0f || !slot.CanAutoshelve(card)))
                         return false;
                     m.PhysicalPose = 0;
+                    // Row ownership may change later. Replay the host decision at placement time.
+                    m.PlacementCredit = (byte)(slot.CorrectFor(card) ? 1 : 0);
                     m.Action = CoopCardAction.OnShelf;
                     break;
                 case CoopCardAction.Throw:
@@ -621,6 +632,8 @@ public sealed partial class CoopShopCards : IDisposable
         }
         int pickupSequence = LocalAssembleSequence(m);
         ClearPendingOnPlacement(m, previous);
+        CountPlacement(previous, -1);
+        CountPlacement(m, 1);
         states[m.Card] = m;
         CoopHeldAnchor oldHand = null;
         if (previous.Action == CoopCardAction.Held)
@@ -712,11 +725,18 @@ public sealed partial class CoopShopCards : IDisposable
         foreach (var pair in remoteHands) if (states[pair.Key].Actor == actor) fanOrder.Add(pair.Key);
         foreach (var pair in packAnchors) if (packHolders.TryGetValue(pair.Key, out var holder) && holder == actor) fanOrder.Add(pair.Key);
         fanOrder.Sort(ComparePickupOrder);
+        float Thickness(Guid id) => !remoteHands.ContainsKey(id) ? .006f : layout.Cards[id].UsesPsaSlab ? .0048f : .0016f;
+        float depth = 0f;
+        foreach (var id in fanOrder) depth += Thickness(id);
+        float halfDepth = depth * .5f;
+        float edge = halfDepth;
         for (int i = 0; i < fanOrder.Count; i++)
         {
             var id = fanOrder[i];
             var anchor = remoteHands.TryGetValue(id, out var cardAnchor) ? cardAnchor : packAnchors[id];
-            anchor.SetFanSlot(i, fanOrder.Count);
+            float thickness = Thickness(id);
+            anchor.SetFanSlot(i, fanOrder.Count, edge - thickness * .5f, halfDepth);
+            edge -= thickness;
         }
     }
 

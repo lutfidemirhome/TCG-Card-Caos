@@ -406,6 +406,8 @@ public class CoopShopCardTests
         Assert.That(delivered.Last().Action, Is.EqualTo(CoopCardAction.Denied));
         Assert.That(slot.OccupiedCard, Is.SameAs(first));
         Assert.That(second.IsInHand, Is.True);
+        Assert.That(session.CorrectPlacements(Guest), Is.Zero);
+        Assert.That(session.CorrectPlacements(Host), Is.EqualTo(1));
         delivered.Clear();
         session.Receive(Guest, new CoopCardMessage { Action = CoopCardAction.Sync, Request = 3 });
         session.Tick();
@@ -414,6 +416,32 @@ public class CoopShopCardTests
     }
 
 #if UNITY_EDITOR || TCG_COOP_SIMULATION
+    [Test]
+    public void ReplayedOrRemovedPlacementCountsOnlyOnceForItsCurrentPlayer()
+    {
+        StartSession(Guest);
+        var layout = typeof(CoopShopCards).GetField("layout", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(session);
+        var slots = (Dictionary<Component, Guid>)layout.GetType().GetField("SlotIds").GetValue(layout);
+        var state = new CoopCardMessage { Card = Id(first), Slot = slots[slot], Action = CoopCardAction.OnShelf,
+            Rotation = Quaternion.identity, Actor = Host, Revision = 1, Snapshot = 1, PlacementCredit = 1 };
+        session.Receive(Host, state);
+        session.Receive(Host, state);
+        Assert.That(session.CorrectPlacements(Host), Is.EqualTo(1));
+        session.Receive(Host, new CoopCardMessage { Card = state.Card, Action = CoopCardAction.Ground,
+            Revision = 2, Snapshot = 1, Rotation = Quaternion.identity, Position = Vector3.up });
+        Assert.That(session.CorrectPlacements(Host), Is.Zero);
+        state.Actor = Guest;
+        state.Revision = 3;
+        state.PlacementCredit = 0;
+        session.Receive(Host, state);
+        Assert.That(session.CorrectPlacements(Guest), Is.Zero);
+        state.Revision = 4;
+        state.PlacementCredit = 1;
+        session.Receive(Host, state);
+        Assert.That(session.CorrectPlacements(Host), Is.Zero);
+        Assert.That(session.CorrectPlacements(Guest), Is.EqualTo(1));
+    }
+
     [Test]
     public void BotLeavesTheCardOnTheShelfIfAPlayerMovedItFirst()
     {
@@ -703,6 +731,7 @@ public class CoopShopCardTests
             PersistentId.GetOrCreate(second.gameObject).AssignExisting(secondId);
             StartSession(Host);
             Assert.That(session.UseCheckpoint(path, true), Is.True);
+            Assert.That(session.CorrectPlacements(Host), Is.EqualTo(1));
             Assert.That(slot.OccupiedCard, Is.SameAs(first));
             Assert.That(second.IsInHand, Is.False);
             session.Receive(Guest, new CoopCardMessage { Action = CoopCardAction.Sync });
@@ -1016,6 +1045,29 @@ public class CoopShopCardTests
         Assert.That(CoopVoiceRoute.Accept(7, 8, 33, Host, Host, Guest, peers), Is.False);
         peers.Remove(Guest);
         Assert.That(CoopVoiceRoute.Accept(7, 7, 33, Host, Host, Guest, peers), Is.False);
+    }
+
+    [Test]
+    public void ShortVoiceBurstsFinishBeforeTheNextUtterance()
+    {
+        var buffer = new CoopVoiceBuffer();
+        var output = new float[240];
+        foreach (byte level in new byte[] { 32, 64 })
+        {
+            var syllable = new byte[240];
+            for (int i = 1; i < syllable.Length; i += 2) syllable[i] = level;
+            buffer.Write(syllable, syllable.Length);
+            for (int i = 0; i < 4; i++)
+            {
+                buffer.Read(output);
+                Assert.That(output.All(sample => sample == 0f), Is.True);
+            }
+            buffer.Read(output);
+            Assert.That(output.Take(120).All(sample => sample == level / 128f), Is.True);
+            Assert.That(output.Skip(120).All(sample => sample == 0f), Is.True);
+            buffer.Read(output);
+            Assert.That(output.All(sample => sample == 0f), Is.True);
+        }
     }
 
     [Test]

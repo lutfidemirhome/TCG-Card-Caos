@@ -9,7 +9,7 @@ public static class CoopPlayerColors
     public static Color For(ulong id, IReadOnlyList<ulong> roster)
     {
         int rank = 0;
-        foreach (ulong peer in roster) if (peer < id) rank++;
+        for (int i = 0; i < roster.Count; i++) if (roster[i] < id) rank++;
         return Colors[rank % Colors.Length];
     }
 }

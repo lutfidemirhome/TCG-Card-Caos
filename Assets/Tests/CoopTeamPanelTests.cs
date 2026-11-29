@@ -13,8 +13,8 @@ public class CoopTeamPanelTests
     {
         public ulong LocalId { get; set; } = 1;
         public ulong HostId => 1;
-        public IReadOnlyList<ulong> Players { get; } = new ulong[] { 1, 2 };
-        public IReadOnlyList<string> Members { get; } = new[] { "Host", "Guest" };
+        public IReadOnlyList<ulong> Players { get; set; } = new ulong[] { 1, 2 };
+        public IReadOnlyList<string> Members { get; set; } = new[] { "Host", "Guest" };
         public bool AllowJoin { get; private set; }
         public bool VoiceEnabled { get; private set; } = true;
         public ulong Muted { get; private set; }
@@ -71,27 +71,59 @@ public class CoopTeamPanelTests
         canvas.AddComponent<CoopSpeakingHud>();
         room.Speaker = 2;
         yield return new WaitForSecondsRealtime(.15f);
-        var label = canvas.GetComponentInChildren<TMPro.TMP_Text>();
-        Assert.That(label.text, Is.EqualTo("Guest"));
-        Assert.That(label.font, Is.SameAs(UiMenuFont.Font));
-        Assert.That(label.GetComponentInChildren<RawImage>().texture, Is.Not.Null);
+        var labels = canvas.GetComponentsInChildren<TMPro.TMP_Text>();
+        var guest = labels.Single(label => label.text == "Guest");
+        var host = labels.Single(label => label.text == "Host");
+        var guestMic = guest.transform.parent.GetComponentInChildren<RawImage>();
+        var hostMic = host.transform.parent.GetComponentInChildren<RawImage>();
+        Assert.That(guest.font, Is.SameAs(UiMenuFont.Font));
+        Assert.That(guestMic.enabled && guestMic.texture && !hostMic.enabled, Is.True);
 
         room.ToggleMute(2);
         yield return new WaitForSecondsRealtime(.15f);
-        Assert.That(label.gameObject.activeSelf, Is.False);
+        Assert.That(guestMic.enabled, Is.False);
+        Assert.That(guest.gameObject.activeInHierarchy, Is.True);
         room.ToggleMute(2);
         room.Speaker = 1;
         yield return new WaitForSecondsRealtime(.15f);
-        Assert.That(label.gameObject.activeSelf && label.text == "Host", Is.True);
+        Assert.That(hostMic.enabled && !guestMic.enabled, Is.True);
         room.SetVoiceEnabled(false);
         yield return new WaitForSecondsRealtime(.15f);
-        Assert.That(label.gameObject.activeSelf, Is.False);
+        Assert.That(hostMic.enabled, Is.False);
+        Assert.That(labels.Any(label => label.text == Localization.Get("coop.hud_muted")), Is.True);
+
+        room.SetVoiceEnabled(true);
+        room.Speaker = 2;
+        canvas.SendMessage("ToggleExpanded");
+        yield return new WaitForSecondsRealtime(.15f);
+        var visible = canvas.GetComponentsInChildren<TMPro.TMP_Text>().Where(t => t.name == "Name").ToArray();
+        Assert.That(visible.Select(t => t.text), Is.EqualTo(new[] { "Guest" }));
+        Assert.That(visible[0].transform.parent.GetComponentInChildren<RawImage>().enabled, Is.True);
+    }
+
+    [UnityTest]
+    public IEnumerator FourPlayerVolumeButtonsLeaveRoomForTheLastPlayer()
+    {
+        room.Players = new ulong[] { 1, 2, 3, 4 };
+        room.Members = new[] { "Host", "Guest", "Guest 2", "Guest 3" };
+        var panel = CoopTeamPanel.Create(canvas.transform);
+        yield return null;
+        var mute = panel.GetComponentsInChildren<Button>().Where(b => b.name == "coop.mute").ToArray();
+        Assert.That(mute.Length, Is.EqualTo(3));
+        var global = (RectTransform)Find("coop.voice_on").transform;
+        float top = global.anchoredPosition.y + global.rect.yMax;
+        foreach (var button in mute)
+        {
+            var rect = (RectTransform)button.transform;
+            Assert.That(rect.anchoredPosition.y + rect.rect.yMin, Is.GreaterThan(top));
+        }
     }
 
     [UnityTest]
     public IEnumerator TeamControlsFitInEveryShippingLanguage()
     {
         var team = CoopTeamPanel.Create(canvas.transform);
+        var hud = canvas.AddComponent<CoopSpeakingHud>();
         var language = Localization.CurrentLanguage;
         try
         {
@@ -99,6 +131,14 @@ public class CoopTeamPanelTests
             {
                 Localization.SetLanguagePreview((GameLanguage)i);
                 yield return null;
+                yield return new WaitForSecondsRealtime(.12f);
+                foreach (var caption in hud.transform.Find("Co-op standings").GetComponentsInChildren<TMPro.TMP_Text>())
+                {
+                    caption.ForceMeshUpdate();
+                    Assert.That(caption.isTextTruncated, Is.False, (GameLanguage)i + " / " + caption.name);
+                }
+                Assert.That(hud.GetComponentsInChildren<TMPro.TMP_Text>().Any(t =>
+                    t.text == "[L] " + Localization.Get("coop.placed_cards")), Is.True);
                 foreach (var button in team.GetComponentsInChildren<Button>())
                 {
                     var label = button.GetComponentInChildren<TMPro.TMP_Text>();

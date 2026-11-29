@@ -19,6 +19,8 @@ public sealed class CoopAvatarView : MonoBehaviour
     public float WalkingSpeed { get; set; }
     public GameObject Model { get; private set; }
     Animator rig;
+    CoopCardGrip cardGrip;
+    internal float StackHalfDepth { get; set; }
     CoopFootPlacement footPlacement;
     TMPro.TextMeshPro nameplate;
     Bounds nameGlyphs;
@@ -61,6 +63,7 @@ public sealed class CoopAvatarView : MonoBehaviour
         Appearance = appearance;
         rig = Model.GetComponentInChildren<Animator>();
         upper = forearm = hand = null;
+        cardGrip = null;
         footPlacement = null;
         if (rig && rig.isHuman)
         {
@@ -68,6 +71,7 @@ public sealed class CoopAvatarView : MonoBehaviour
             upper = rig.GetBoneTransform(HumanBodyBones.RightUpperArm);
             forearm = rig.GetBoneTransform(HumanBodyBones.RightLowerArm);
             hand = rig.GetBoneTransform(HumanBodyBones.RightHand);
+            if (hand) cardGrip = new CoopCardGrip(rig, hand);
             head = rig.GetBoneTransform(HumanBodyBones.Head);
             spine = rig.GetBoneTransform(HumanBodyBones.Spine);
             chest = rig.GetBoneTransform(HumanBodyBones.Chest);
@@ -296,8 +300,13 @@ public sealed class CoopAvatarView : MonoBehaviour
             Aim(upper, forearm, transform.TransformDirection(new Vector3(.20f, -.85f, .35f)));
             Aim(forearm, hand, transform.TransformDirection(new Vector3(-.32f, .30f, .85f)));
         }
+        if (ItemsHeld > 0 && cardGrip != null && cardGrip.Available)
+        {
+            cardGrip.Hold(Model.transform.rotation, StackHalfDepth, Grip);
+            return;
+        }
         Grip.position = hand ? hand.position + transform.forward * .045f : transform.TransformPoint(new Vector3(.26f, feet + 1.10f, .32f));
-        Grip.rotation = transform.rotation * Quaternion.Euler(65f, 0, 0);
+        Grip.rotation = transform.rotation;
     }
 
     static void Aim(Transform joint, Transform child, Vector3 direction)

@@ -47,11 +47,16 @@ public interface ICoopPlayerProfile
     string DisplayName { get; }
 }
 
-public interface ICoopRoomControls
+public interface ICoopShopRoster
 {
     ulong LocalId { get; }
-    ulong HostId { get; }
     IReadOnlyList<ulong> Players { get; }
+    IReadOnlyList<string> Members { get; }
+}
+
+public interface ICoopRoomControls : ICoopShopRoster
+{
+    ulong HostId { get; }
     bool Ready(ulong id);
     void ToggleReady();
     bool AllowJoin { get; }
@@ -69,6 +74,9 @@ public static class CoopSession
     public const int MaxPasswordLength = 64;
     public static string SingleLineName(string name) => name?.Replace('\r', ' ').Replace('\n', ' ') ?? string.Empty;
     public static ICoopRooms Rooms { get; private set; }
+    // Bot sessions supply the in-game roster without impersonating a Steam lobby.
+    internal static ICoopShopRoster TestRoster { get; set; }
+    public static ICoopShopRoster ShopRoster => TestRoster ?? Rooms as ICoopShopRoster;
     public static bool InShop { get; private set; }
     public static bool ShowLobbyOnMenu { get; private set; }
     public static event Action Changed;
@@ -76,6 +84,7 @@ public static class CoopSession
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     static void Reset()
     {
+        TestRoster = null;
         Rooms = null;
         InShop = false;
         ShowLobbyOnMenu = false;
@@ -88,6 +97,7 @@ public static class CoopSession
     {
         if (scene.name != GameScenes.MainMenu || !InShop) return;
         InShop = false;
+        TestRoster = null;
         if (Rooms?.InRoom == true) Rooms.Leave();
         Notify();
     }

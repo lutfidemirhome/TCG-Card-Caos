@@ -49,7 +49,7 @@ public class InGamePauseView : MonoBehaviour
             if (saveButton) saveButton.interactable = CoopSession.Rooms?.IsHost == true;
             if (loadButton)
             {
-                loadButton.interactable = CoopSession.Rooms is ICoopRoomControls;
+                loadButton.interactable = CoopSession.ShopRoster != null;
                 var caption = loadButton.GetComponentInChildren<TMPro.TMP_Text>(true);
                 if (caption && caption.TryGetComponent(out LocalizedText localized)) localized.SetKey("coop.team");
                 else if (caption) caption.text = Localization.Get("coop.team");
@@ -263,7 +263,7 @@ public class InGamePauseView : MonoBehaviour
     {
         if (CoopSession.InShop)
         {
-            if (CoopSession.Rooms is ICoopRoomControls)
+            if (CoopSession.ShopRoster != null)
             {
                 if (!team) team = CoopTeamPanel.Create(root.transform);
                 team.gameObject.SetActive(true);

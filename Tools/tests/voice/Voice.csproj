@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <DefineConstants>TCG_STEAMWORKS_NET;UNITY_STANDALONE_WIN</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../Assets/SteamIntegration/SteamCoopVoice.cs" Link="SteamCoopVoice.cs" />
+    <Compile Include="../../../Assets/Scripts/Core/CoopVoice.cs" Link="CoopVoice.cs" />
+  </ItemGroup>
+</Project>

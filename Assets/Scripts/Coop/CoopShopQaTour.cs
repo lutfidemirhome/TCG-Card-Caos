@@ -43,6 +43,15 @@ public partial class CoopShopQaPlayer
             yield return null;
             yield return null;
         }
+        IEnumerator Detail(string label, Vector3 offset)
+        {
+            // Reframe from the settled hand after the last floor pickup ends.
+            yield return new WaitForSeconds(.48f);
+            camera.transform.position = view.Grip.position + offset;
+            camera.transform.LookAt(view.Grip.position + Vector3.up * .055f);
+            SaveBackgroundFrame(ResultPath(label + ".png"));
+            yield return null;
+        }
         var candidates = room.BotLayout.Cards.Where(c => room.BotCanFetch(c.Key)).ToArray();
         var cards = new List<KeyValuePair<Guid,WorldCard>>();
         cards.Add(candidates.First(c => c.Value.UsesPsaSlab && !c.Value.IsJapanesePsa));
@@ -83,11 +92,16 @@ public partial class CoopShopQaPlayer
                 Check(passedMidpoint, $"observer saw card {i+1} between {initial} and {destination}, largest frame {maxDelta:F3}s");
                 Check(view.ItemsHeld == i+1 && cards.Take(i+1).All(c => c.Value.IsInHand &&
                     c.Value.transform.parent && c.Value.transform.parent.GetComponent<CoopHeldAnchor>()), "observed fan count " + (i+1));
-                if (i == 0 || i == 4 || i == 14) yield return Photo("hand-" + (i+1));
+                if (i == 0 || i == 4 || i == 14)
+                {
+                    yield return Photo("hand-" + (i+1));
+                    yield return Detail("grip-front-" + (i+1), new Vector3(.04f, .12f, .46f));
+                    yield return Detail("grip-reverse-" + (i+1), new Vector3(.45f, .12f, -.17f));
+                }
             }
             Check(cards.Take(15).Select(c => c.Value.transform.position).Distinct().Count() == 15, "each held card has a distinct pose");
             var fanWidth = Vector3.Distance(cards[0].Value.transform.position,cards[14].Value.transform.position);
-            Check(fanWidth > .07f && fanWidth < .24f, "fan fits a palm: "+fanWidth);
+            Check(fanWidth > .06f && fanWidth < .15f, "fan fits a palm: "+fanWidth);
             var last = cards[14];
             Vector3 release = last.Value.transform.position;
             Check(room.BotThrow(2,last.Key,actor.transform.forward * PlayerCardHand.Instance.ThrowSpeed), "normal player throw from the fan");
@@ -100,6 +114,98 @@ public partial class CoopShopQaPlayer
             Record("10, 15, rejected 16, 14 after physical throw; 15 distinct grip poses; fan width=" + fanWidth.ToString("F3"));
         }
         finally { MinorSkillProgress.Restore(minors); }
+
+        actor = actors.Single(a => a.name == "Bot 3");
+        view = actor.GetComponent<CoopAvatarView>();
+        actor.transform.rotation = Quaternion.identity;
+        var prints = candidates.Where(c => !c.Value.UsesPsaSlab && room.BotCanFetch(c.Key)).Take(5).ToArray();
+        for (int i = 0; i < prints.Length; i++)
+        {
+            var card = prints[i].Value;
+            CoopCardFlights.ShowGround(card, actor.transform.position + Vector3.forward * .6f, Quaternion.identity);
+            Check(room.BotAction(4, CoopCardAction.Take, prints[i].Key), "other character picks up loose print");
+            while (card.IsFlyingToHand) { room.Tick(); yield return null; }
+        }
+        Check(view.ItemsHeld == 5, "five loose cards in second character's hand");
+        yield return Detail("ordinary-front", new Vector3(.03f,.09f,.47f));
+        yield return Detail("ordinary-reverse", new Vector3(.44f,.10f,-.18f));
+        yield return Leave();
+    }
+
+    IEnumerator GalleryPassing()
+    {
+        BeginPhase("bot right of way and gallery shelf clearance", 160);
+        yield return Enter("coop");
+        var manager = FindAnyObjectByType<CoopBotShop>();
+        manager.QaPrepareWalks();
+        var area = FindAnyObjectByType<ShopDogArea>();
+        var peers = manager.GetComponentsInChildren<UnityEngine.AI.NavMeshAgent>().OrderBy(a => a.name).ToArray();
+        var playerSpeed = FindAnyObjectByType<FirstPersonController>().WalkingSpeed;
+        var camera = Camera.main;
+        var room = CoopShopCards.Active;
+        for (int floor = 2; floor <= 4; floor++)
+        {
+            float y = ShopDecks[floor-1];
+            var a = peers[1]; var b = peers[2];
+            Vector3 start, end;
+            if (floor == 2)
+            {
+                start = new Vector3(-5.72f,y,8.05f);
+                end = new Vector3(-5.72f,ShopDecks[2],1.45f);
+            }
+            else
+            {
+                start = new Vector3(-8.12f,y,-5.3f);
+                end = new Vector3(-8.12f,y,6.9f);
+            }
+            Check(area.TryApproach(start,1.3f,out start) && area.TryApproach(end,1.3f,out end), "both aisle endpoints");
+            Check(a.Warp(start) && b.Warp(end), "place peers on walkway");
+            a.transform.position=a.nextPosition; b.transform.position=b.nextPosition;
+            Vector3 line = Vector3.ProjectOnPlane(end-start,Vector3.up).normalized;
+            a.transform.rotation=Quaternion.LookRotation(line); b.transform.rotation=Quaternion.LookRotation(-line);
+            Check(manager.QaWalk(3,end) && manager.QaWalk(4,start),"opposed walking tasks");
+            float min=100, startTime=Time.time, distance=0, duration=0;
+            int yields=manager.QaPasses;
+            while ((a.transform.position-end).sqrMagnitude>.16f || (b.transform.position-start).sqrMagnitude>.16f)
+            {
+                var p=a.transform.position;
+                yield return null;
+                var delta=a.transform.position-p;
+                min=Mathf.Min(min,Vector3.ProjectOnPlane(a.transform.position-b.transform.position,Vector3.up).magnitude);
+                float walked=Vector3.Dot(a.transform.position-start,line);
+                if(floor>2 && walked>1f && walked<3.5f && Time.deltaTime>0){distance+=delta.magnitude;duration+=Time.deltaTime;}
+                Check(Time.time-startTime<26f, $"pass stalled floor {floor}, {a.transform.position:F2} toward {end:F2} ({a.hasPath}/{a.isStopped}), {b.transform.position:F2} toward {start:F2} ({b.hasPath}/{b.isStopped}), yields {manager.QaPasses-yields}");
+            }
+            Check(manager.QaPasses>yields && min>.57f,"separate bodies and a yielding peer on floor "+floor+" minimum="+min);
+            if(floor>2)
+            {
+                Check(duration>0 && Mathf.Abs(distance/duration-playerSpeed)<playerSpeed*.15f, "measured pace "+distance/duration+" vs "+playerSpeed);
+                var cards=room.BotLayout.Cards.Values.Where(c=>c.transform.parent && c.transform.parent.name.StartsWith(floor==3?"Third-floor":"Fourth-floor",StringComparison.Ordinal)).ToArray();
+                Check(cards.Length==(floor==3?889:884),"upper gallery physical card count");
+                foreach(var group in cards.Where(c=>c.transform.position.x < -9 || c.transform.position.x > 13.14f || c.transform.position.z>8.94f))
+                {
+                    var t=group.transform.position;
+                    Check(area.TryApproach(t,1.6f,out var near) && Mathf.Abs(near.y-t.y)<.28f && Vector3.Distance(near,t)<1.7f,"reachable floor card "+group.name);
+                }
+                camera.transform.position=new Vector3(-8.10f,y+1.55f,-2.9f);
+                camera.transform.LookAt(new Vector3(-8.85f,y+.20f,1.4f));
+                yield return null;
+                SaveBackgroundFrame(ResultPath("shelf-fronts-"+floor+".png"));
+            }
+            Record($"floor {floor}, closest {min:F2} m, elapsed {Time.time-startTime:F1} s, yields {manager.QaPasses-yields}, straight pace {(duration>0?distance/duration:0):F2} vs player {playerSpeed:F2}");
+        }
+        var pack = FindObjectsByType<WorldBoosterPack>().First(p => p.State == WorldBoosterPack.PackState.World && p.transform.position.y < 1);
+        Check(room.BotLayout.PackId(pack,out var packId) && area.TryApproach(pack.transform.position,1.65f,out var stand) &&
+            peers[2].Warp(stand), "bot starts near a sealed pack");
+        peers[2].transform.position = peers[2].nextPosition;
+        Check(manager.QaFetchPack(4,packId),"bot chooses a pack with ordinary pickup rules");
+        yield return AwaitShopAction(()=>manager.QaReadingPack(4),"bot opens pack");
+        float reading = Time.time;
+        int opened = manager.PacksOpened;
+        yield return AwaitShopAction(()=>manager.PacksOpened>opened,"bot collects after reveal");
+        float expected = PackOpenSequence.TimeUntilCollect(PlayerCardHand.Instance, CardDimensions.CardsPerBoosterPack);
+        Check(Time.time-reading >= expected-.12f, "bot waits through the same reveal as a player");
+        Record($"bot waited {Time.time-reading:F2} s before collecting five pack cards");
         yield return Leave();
     }
 

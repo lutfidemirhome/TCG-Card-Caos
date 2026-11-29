@@ -24,7 +24,8 @@ public sealed class CoopVoiceBuffer
 {
     public const int Rate = 24000;
     readonly float[] samples = new float[Rate / 4];
-    int read, count;
+    const int PrebufferSamples = Rate / 25;
+    int read, count, waited;
     bool started;
     public void Write(byte[] pcm, int bytes)
     {
@@ -42,11 +43,20 @@ public sealed class CoopVoiceBuffer
     {
         lock (samples)
         {
-            if (!started) started = count >= Rate / 25;
+            if (!started && count > 0)
+            {
+                // A short last syllable may never be followed by another packet.
+                started = count >= PrebufferSamples || waited >= PrebufferSamples;
+                if (!started) waited += Math.Min(output.Length, PrebufferSamples);
+            }
             int available = started ? Math.Min(count, output.Length) : 0;
             for (int i = 0; i < available; i++) { output[i] = samples[read]; read = (read + 1) % samples.Length; }
             count -= available;
-            if (available < output.Length) { Array.Clear(output, available, output.Length - available); started = false; }
+            if (available < output.Length)
+            {
+                Array.Clear(output, available, output.Length - available);
+                if (started) { started = false; waited = 0; }
+            }
         }
     }
 }

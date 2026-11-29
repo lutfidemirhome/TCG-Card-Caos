@@ -19,7 +19,8 @@ internal sealed class SteamCoopVoice : IDisposable
     readonly Func<ulong, bool> muted;
     readonly List<ulong> departed = new List<ulong>();
     uint sequence;
-    bool recording, draining;
+    bool recording, draining, discardTail;
+    public bool CapturePending => recording || draining;
     public bool IsSpeaking(ulong id) => id == local ? recording :
         speakingUntil.TryGetValue(id, out float until) && Time.unscaledTime < until;
 
@@ -46,20 +47,27 @@ internal sealed class SteamCoopVoice : IDisposable
         }
     }
 
-    public SteamCoopVoice(ulong room, ulong local, ulong host, List<ulong> peers, Func<ulong,bool> muted)
-    { this.room = room; this.local = local; this.host = host; this.peers = peers; this.muted = muted; }
+    public SteamCoopVoice(ulong room, ulong local, ulong host, List<ulong> peers, Func<ulong,bool> muted,
+        bool drainPreviousCapture = false)
+    {
+        this.room = room; this.local = local; this.host = host; this.peers = peers; this.muted = muted;
+        // The native microphone outlives a lobby. Never deliver its old tail to the next room.
+        draining = discardTail = drainPreviousCapture;
+    }
 
     public void Tick(bool enabled)
     {
         enabled &= !GameAudioSettings.SilentQa;
-        bool talk = enabled && Application.isFocused && !GamePause.IsPaused && Input.GetKey(KeyCode.V);
-        if (talk && !recording) { SteamUser.StartVoiceRecording(); recording = true; draining = false; }
+        bool canTransmit = enabled && Application.isFocused && !GamePause.IsPaused;
+        bool talk = canTransmit && Input.GetKey(KeyCode.V);
+        if (!canTransmit && (recording || draining)) discardTail = true;
+        if (talk && !recording && !discardTail) { SteamUser.StartVoiceRecording(); recording = true; draining = false; }
         if (!talk && recording) StopMic();
         if (recording || draining)
         {
             var result = SteamUser.GetVoice(true, encoded, MaxFrame, out uint bytes);
-            if (result == EVoiceResult.k_EVoiceResultNotRecording) draining = false;
-            if (enabled && Application.isFocused && !GamePause.IsPaused && result == EVoiceResult.k_EVoiceResultOK && bytes > 0 && bytes <= MaxFrame)
+            if (result == EVoiceResult.k_EVoiceResultNotRecording) { draining = false; discardTail = false; }
+            if (canTransmit && !discardTail && result == EVoiceResult.k_EVoiceResultOK && bytes > 0 && bytes <= MaxFrame)
             {
                 Marshal.WriteInt64(outgoing, 0, unchecked((long)room));
                 Marshal.WriteInt64(outgoing, 8, unchecked((long)local));
@@ -114,6 +122,7 @@ internal sealed class SteamCoopVoice : IDisposable
     }
     public void SilenceAll()
     {
+        if (recording || draining) discardTail = true;
         if (recording) StopMic();
         foreach (var s in playback.Values) s.Dispose();
         playback.Clear();

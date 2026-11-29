@@ -23,40 +23,43 @@ public sealed class CoopTeamPanel : MonoBehaviour
     void Refresh() => dirty = true;
     void Update()
     {
-        if (!(CoopSession.Rooms is ICoopRoomControls room)) return;
+        var room = CoopSession.ShopRoster;
+        if (room == null) return;
+        var controls = room as ICoopRoomControls;
         if (!dirty)
         {
-            if (CoopSession.Rooms is ICoopVoiceSettings voiceSettings)
+            if (room is ICoopVoiceSettings voiceSettings)
                 for (int i = 0; i < room.Players.Count; i++)
                     if (microphones[i]) microphones[i].enabled = voiceSettings.IsSpeaking(room.Players[i]);
             return;
         }
         dirty = false;
         if (panel) { panel.gameObject.SetActive(false); Destroy(panel.gameObject); }
-        panel = Rect("Team", transform, 0, 0, 880, 650);
+        panel = Rect("Team", transform, 0, 0, 880, 680);
+        panel.gameObject.AddComponent<Image>().color = new Color(.095f, .13f, .26f, 1f);
         Label(panel, Localization.Get("coop.team"), Color.white, 0, 240, 860, 52);
         for (int i = 0; i < room.Players.Count; i++)
         {
             ulong id = room.Players[i];
-            float y = 145 - 64*i;
-            Label(panel, CoopSession.Rooms.Members[i], CoopPlayerColors.For(id, room.Players), -170, y, 410, 34);
+            float y = 151 - 60 * i;
+            Label(panel, CoopSession.SingleLineName(room.Members[i]), CoopPlayerColors.For(id, room.Players), -170, y, 410, 34);
             microphones[i] = CoopSpeakingHud.AddMicrophone(panel, new Vector2(-396, y), 27f);
-            microphones[i].enabled = CoopSession.Rooms is ICoopVoiceSettings speakers && speakers.IsSpeaking(id);
-            if (id != room.LocalId && CoopSession.Rooms is ICoopVoiceSettings voice)
+            microphones[i].enabled = room is ICoopVoiceSettings speakers && speakers.IsSpeaking(id);
+            if (id != room.LocalId && room is ICoopVoiceSettings voice)
                 Button(voice.IsMuted(id) ? "coop.unmute" : "coop.mute", 73, y, 177, () => voice.ToggleMute(id));
-            if (id != room.LocalId && room.LocalId == room.HostId)
-                Button("coop.remove", 290, y, 180, () => room.RemovePlayer(id));
+            if (id != room.LocalId && controls != null && room.LocalId == controls.HostId)
+                Button("coop.remove", 290, y, 180, () => controls.RemovePlayer(id));
         }
-        if (CoopSession.Rooms is ICoopVoiceSettings settings)
-            Button(settings.VoiceEnabled ? "coop.voice_on" : "coop.voice_off", 0, -76, 720, () => settings.SetVoiceEnabled(!settings.VoiceEnabled));
-        if (room.LocalId == room.HostId)
-            Button(room.AllowJoin ? "coop.close_entries" : "coop.open_entries", 0, -145, 485, room.ToggleJoin);
-        if (room.AllowJoin && CoopSession.Rooms is ICoopRoomInvites invites && !string.IsNullOrEmpty(invites.RoomCode))
+        if (room is ICoopVoiceSettings settings)
+            Button(settings.VoiceEnabled ? "coop.voice_on" : "coop.voice_off", 0, -100, 720, () => settings.SetVoiceEnabled(!settings.VoiceEnabled));
+        if (controls != null && room.LocalId == controls.HostId)
+            Button(controls.AllowJoin ? "coop.close_entries" : "coop.open_entries", 0, -165, 485, controls.ToggleJoin);
+        if (controls != null && controls.AllowJoin && CoopSession.Rooms is ICoopRoomInvites invites && !string.IsNullOrEmpty(invites.RoomCode))
         {
-            Button("coop.copy", -185, -215, 345, () => GUIUtility.systemCopyBuffer = invites.RoomCode);
-            Button(LocalizationKeys.CoopInvite, 185, -215, 345, CoopSession.Rooms.Invite);
+            Button("coop.copy", -185, -230, 345, () => GUIUtility.systemCopyBuffer = invites.RoomCode);
+            Button(LocalizationKeys.CoopInvite, 185, -230, 345, CoopSession.Rooms.Invite);
         }
-        Button(LocalizationKeys.CoopBack, 0, -293, 255, () => gameObject.SetActive(false));
+        Button(LocalizationKeys.CoopBack, 0, -300, 255, () => gameObject.SetActive(false));
     }
 
     static RectTransform Rect(string name, Transform parent, float x, float y, float w, float h)
