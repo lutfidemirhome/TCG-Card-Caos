@@ -719,8 +719,10 @@ public class CoopShopCardTests
         }
     }
 
-    [Test]
-    public void PickupDuringLandingSucceedsOnceAndDoesNotTransferTheNextOwnersCard()
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    [TestCase(true, true)]
+    public void PickupDuringLandingSucceedsOnceAndDoesNotTransferTheNextOwnersCard(bool wakes, bool settlesAgain)
     {
         StartSession(Host);
         var id = Id(first);
@@ -733,9 +735,13 @@ public class CoopShopCardTests
         // A fixed step normally emits the landing. Commit the pose now to control packet order.
         var commit = typeof(CoopShopCards).GetMethod("Commit", BindingFlags.Instance | BindingFlags.NonPublic,
             null, new[] { typeof(CoopCardMessage) }, null);
-        commit.Invoke(session, new object[] { new CoopCardMessage { Action = CoopCardAction.Ground, Card = id,
-            Position = Vector3.up, Rotation = Quaternion.identity } });
-        var take = new CoopCardMessage { Action = CoopCardAction.Take, Card = id, Revision = flight.Revision, Request = 23 };
+        void Pose(CoopCardAction action) => commit.Invoke(session, new object[] { new CoopCardMessage {
+            Action = action, Card = id, Position = Vector3.up, Rotation = Quaternion.identity } });
+        Pose(CoopCardAction.Ground);
+        if (wakes) Pose(CoopCardAction.Flight);
+        if (settlesAgain) Pose(CoopCardAction.Ground);
+        var observed = wakes ? flight.Revision + 1 : flight.Revision;
+        var take = new CoopCardMessage { Action = CoopCardAction.Take, Card = id, Revision = observed, Request = 23 };
         session.Receive(Guest, take);
         session.Tick();
         Assert.That(delivered.Count(m => m.Action == CoopCardAction.Held && m.Actor == Guest), Is.EqualTo(1));

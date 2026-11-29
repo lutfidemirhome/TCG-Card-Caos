@@ -146,12 +146,20 @@ public partial class CoopShopQaPlayer : MonoBehaviour
             yield return LegacyRoom();
         else if (mode == "endurance")
             yield return FourFloorEndurance();
-        else if (mode == "finish-shop")
+        else if (mode == "finish-shop" || mode == "dense-seed")
             yield return FinishFullShop();
         else if (mode == "upper-shop")
             yield return UpperShop();
         else if (mode == "full-shop")
             yield return FullScene();
+        else if (mode == "dense-join" || mode == "dense-resume")
+            yield return DenseRoom();
+        else if (mode == "aim-shop")
+            yield return ReticleShop();
+        else if (mode == "throw-shop")
+            yield return ThrowRecovery();
+        else if (mode == "busy-empty" || mode == "busy-full")
+            yield return BusyShop();
         else if (mode == "store")
             yield return Store();
         else

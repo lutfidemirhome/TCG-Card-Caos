@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// Shares far-away ground-card textures so Unity can instance their existing meshes.
+/// Shares distant ground and co-op shelf art so Unity can instance existing card meshes.
 /// Does not replace card objects, geometry, physics, picking, outlines or saved state.
 /// </summary>
 [DefaultExecutionOrder(1000)]
@@ -15,7 +15,7 @@ public sealed class CardWorldAtlasRenderer : MonoBehaviour
         public Transform transform;
         public Material detail, atlas;
         public Vector4 rect;
-        public bool usingAtlas, shelf;
+        public bool usingAtlas, shelf, coopShelf;
         public int index;
     }
 
@@ -70,6 +70,7 @@ public sealed class CardWorldAtlasRenderer : MonoBehaviour
         entry.usingAtlas = false;
         entry.renderer = renderer; entry.transform = renderer.transform; entry.detail = detail; entry.rect = item.uvRect;
         entry.shelf = card.GetComponentInParent<CardShelfSlot>() != null || card.GetComponentInParent<PsaCabinetSlot>() != null;
+        entry.coopShelf = entry.shelf && CoopSceneIdentities.Active;
         var back = detail.GetTexture("_CardBackMap");
         var tint = detail.GetColor("_BaseColor");
         var scale = detail.GetTextureScale("_BaseMap");
@@ -91,7 +92,8 @@ public sealed class CardWorldAtlasRenderer : MonoBehaviour
         }
         entry.atlas = material;
         if (!_camera) _camera = Camera.main;
-        if (_camera && isActiveAndEnabled) Refresh(entry, _camera.transform.position, DetailDistance());
+        if (_camera && isActiveAndEnabled)
+            Refresh(entry, _camera.transform.position, _camera.transform.forward, DetailDistance(), ResolutionScale());
     }
 
     float DetailDistance()
@@ -101,26 +103,37 @@ public sealed class CardWorldAtlasRenderer : MonoBehaviour
             / Mathf.Tan(_camera.fieldOfView * Mathf.Deg2Rad * .5f));
     }
 
+    float ResolutionScale() => Mathf.Max(1f, _camera.pixelHeight / 1080f);
+
     void LateUpdate()
     {
         if (!_camera) _camera = Camera.main;
         if (!_camera || !CardInstancedRenderManager.IsGameplayReady) return;
         Vector3 position = _camera.transform.position;
+        Vector3 forward = _camera.transform.forward;
         float distance = DetailDistance();
+        float resolution = ResolutionScale();
         int count = Mathf.Min(UpdatesPerFrame, _cards.Count);
         for (int i = 0; i < count; i++)
         {
             if (_cursor >= _cards.Count) _cursor = 0;
-            Refresh(_cards[_cursor++], position, distance);
+            Refresh(_cards[_cursor++], position, forward, distance, resolution);
         }
     }
 
-    void Refresh(Tracked entry, Vector3 cameraPosition, float detailDistance)
+    void Refresh(Tracked entry, Vector3 cameraPosition, Vector3 forward, float detailDistance, float resolution)
     {
         if (!entry.card || !entry.renderer) return;
         float threshold = detailDistance + (entry.usingAtlas ? 0f : 1f);
-        bool useAtlas = !entry.shelf && entry.card.CanUseWorldAtlas
-            && (entry.transform.position - cameraPosition).sqrMagnitude > threshold * threshold;
+        var offset = entry.transform.position - cameraPosition;
+        bool useAtlas = (!entry.shelf || entry.coopShelf) && entry.card.CanUseWorldAtlas
+            && offset.sqrMagnitude > threshold * threshold;
+        if (useAtlas && entry.coopShelf)
+        {
+            // A slanted view, a zoom, or a high-resolution display can make a distant
+            // print readable. Keep original art until even the longer edge is small.
+            useAtlas = Vector3.Dot(offset, forward) > threshold * resolution;
+        }
         if (useAtlas == entry.usingAtlas) return;
         entry.usingAtlas = useAtlas;
         entry.renderer.sharedMaterial = useAtlas ? entry.atlas : entry.detail;

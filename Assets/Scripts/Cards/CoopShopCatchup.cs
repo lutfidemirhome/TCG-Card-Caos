@@ -35,7 +35,7 @@ public sealed partial class CoopShopCards
             cursor.Sent = cursor.Acknowledged;
             PrepareSnapshot(cursor);
         }
-        int budget = 16;
+        int budget = cursor.Sent < cursor.SnapshotEnd ? 24 : 16;
         while (budget-- > 0 && cursor.Sent < revision && cursor.Sent - cursor.Acknowledged < ReplayWindow)
         {
             if (cursor.Sent < cursor.SnapshotEnd)

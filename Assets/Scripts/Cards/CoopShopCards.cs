@@ -27,7 +27,7 @@ public sealed partial class CoopShopCards : IDisposable
     readonly Action<ulong, CoopCardMessage> send;
     readonly Func<ulong, Transform> playerBody;
     readonly Dictionary<Guid, CoopCardMessage> states = new Dictionary<Guid, CoopCardMessage>();
-    readonly Dictionary<Guid, uint> landingFromFlight = new Dictionary<Guid, uint>();
+    readonly Dictionary<Guid, uint> throwStartRevision = new Dictionary<Guid, uint>();
     readonly Dictionary<Guid, CoopCardMessage> pending = new Dictionary<Guid, CoopCardMessage>();
     readonly Dictionary<Guid, ulong> packOwners = new Dictionary<Guid, ulong>();
     readonly Dictionary<Guid, CoopHeldAnchor> remoteHands = new Dictionary<Guid, CoopHeldAnchor>();
@@ -306,8 +306,9 @@ public sealed partial class CoopShopCards : IDisposable
 
     void ClearPendingOnPlacement(CoopCardMessage change, CoopCardMessage previous)
     {
-        if (change.Action == CoopCardAction.Ground && previous.Action == CoopCardAction.Flight &&
-            pending.TryGetValue(change.Card, out var take) && IsFloorPickup(take.Action) && take.Revision == previous.Revision) return;
+        bool physicsTransition = change.Action == CoopCardAction.Ground && previous.Action == CoopCardAction.Flight
+            || change.Action == CoopCardAction.Flight && previous.Action == CoopCardAction.Ground;
+        if (physicsTransition && pending.TryGetValue(change.Card, out var take) && IsFloorPickup(take.Action)) return;
         ClearPending(change.Card);
     }
 
@@ -410,12 +411,13 @@ public sealed partial class CoopShopCards : IDisposable
     bool HandleRequest(ulong sender, CoopCardMessage m)
     {
         states.TryGetValue(m.Card, out var old);
-        // Landing changes the pose of a free item. A click on that same flight is still valid.
-        bool justLanded = IsFloorPickup(m.Action) && old.Action == CoopCardAction.Ground &&
-            landingFromFlight.TryGetValue(m.Card, out uint flight) && m.Revision == flight;
+        // A sleeping item can wake and settle again before a guest's click arrives.
+        // All those poses belong to one throw until another inventory action wins.
+        bool sameThrow = IsFloorPickup(m.Action) && throwStartRevision.TryGetValue(m.Card, out uint start) &&
+            m.Revision >= start && m.Revision <= old.Revision;
         bool sameAssembleRun = m.Action == CoopCardAction.AssemblePickup && m.SkillRun != 0 &&
             old.Action == CoopCardAction.Held && old.SkillRun == m.SkillRun;
-        if ((old.Revision == m.Revision || justLanded || sameAssembleRun) && TryChange(sender, old, m)) return true;
+        if ((old.Revision == m.Revision || sameThrow || sameAssembleRun) && TryChange(sender, old, m)) return true;
         if (sender == local) ClearPending(m.Card);
         else
         {
@@ -548,17 +550,15 @@ public sealed partial class CoopShopCards : IDisposable
 
     void Commit(CoopCardMessage m, bool restoring)
     {
-        if (m.Action == CoopCardAction.Ground && states.TryGetValue(m.Card, out var previous) && previous.Action == CoopCardAction.Flight)
+        m.Revision = revision + 1;
+        if (m.Action == CoopCardAction.Flight)
         {
-            landingFromFlight[m.Card] = previous.Revision;
+            throwStartRevision.TryAdd(m.Card, m.Revision);
             m.PhysicalPose = 1;
         }
-        else
-        {
-            landingFromFlight.Remove(m.Card);
-            if (m.Action == CoopCardAction.Flight) m.PhysicalPose = 1;
-        }
-        m.Revision = revision + 1;
+        else if (m.Action == CoopCardAction.Ground && throwStartRevision.ContainsKey(m.Card))
+            m.PhysicalPose = 1;
+        else throwStartRevision.Remove(m.Card);
         // Store before presenting. A full local hand can immediately return a newly granted card.
         revision = m.Revision;
         history.Add(m);

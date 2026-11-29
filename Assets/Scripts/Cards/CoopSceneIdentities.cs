@@ -30,8 +30,10 @@ public sealed class CoopSceneIdentities : MonoBehaviour
 
     void OnApplicationQuit()
     {
-        // The room checkpoint uses stable IDs independently of this transient spatial index.
-        if (Active == this) CardGroundStack.ClearAll();
+        if (Active != this) return;
+        // Card transforms and shared skills must still exist when the host captures its last save.
+        CoopShopCards.Active?.CloseScene();
+        CardGroundStack.ClearAll();
     }
 
     public bool TryGetFloorCard(string id, out CardDefinition card)

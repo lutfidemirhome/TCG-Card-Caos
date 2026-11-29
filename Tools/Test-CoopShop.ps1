@@ -6,9 +6,10 @@ Runs shop regressions in isolated, muted Windows players. Build the player with 
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('store','gallery','legacy','hands','render-tour','endurance','finish-shop','upper-shop','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa')]
+    [ValidateSet('store','gallery','legacy','hands','render-tour','endurance','finish-shop','upper-shop','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa','dense-seed','dense-join','dense-resume','aim-shop','busy-empty','busy-full','throw-shop')]
     [string[]]$Cases = @('store','gallery','legacy','upper-shop','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa'),
-    [string]$PlayerPath = (Join-Path $env:TEMP 'TCGCoopShopQA/player/CoopShopQA.exe')
+    [string]$PlayerPath = (Join-Path $env:TEMP 'TCGCoopShopQA/player/CoopShopQA.exe'),
+    [string]$FixtureDirectory
 )
 $ErrorActionPreference = 'Stop'
 $player = Get-Item -LiteralPath $PlayerPath
@@ -17,13 +18,19 @@ $guard = Join-Path $player.DirectoryName 'MutedUnityQA.exe'
 $results = Join-Path (Split-Path $PSScriptRoot) 'Library/CoopShopQA'
 $run = Join-Path $results ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8))
 $null = [IO.Directory]::CreateDirectory($run)
+if ($FixtureDirectory) {
+    foreach ($name in 'dense.json','plan.tsv','almost.json') {
+        $inputFile = Join-Path $FixtureDirectory $name
+        if (Test-Path -LiteralPath $inputFile) { Copy-Item -LiteralPath $inputFile -Destination $run }
+    }
+}
 
 function Start-Peer($number, $scenario, $folder) {
-    $width, $height = if ($scenario -in @('endurance','hands')) { 1280, 720 } else { 800, 450 }
+    $width, $height = if ($scenario -in @('busy-empty','busy-full')) { 1920, 1080 } elseif ($scenario -in @('endurance','hands')) { 1280, 720 } else { 800, 450 }
     $arguments = @('-force-d3d11', '-screen-width', "$width", '-screen-height', "$height",
         '-coop-qa-case', $scenario, '-coop-qa-dir', $folder, '-coop-qa-peer', "$number",
         '-logFile', (Join-Path $folder "$scenario-$number.log"))
-    if ($scenario -in @('full-shop','upper-shop')) { $arguments += '-nographics' }
+    if ($scenario -in @('full-shop','upper-shop','dense-join','throw-shop') -or ($number -ne 1 -and $scenario -in @('busy-empty','busy-full'))) { $arguments += '-nographics' }
     & $launcher -QAPlayer $player.FullName -ProofDirectory $folder -PlayerArguments $arguments -PassThru
 }
 
@@ -53,11 +60,22 @@ $failed = @()
 foreach ($scenario in ($Cases | Select-Object -Unique)) {
     $folder = [IO.Directory]::CreateDirectory((Join-Path $run $scenario)).FullName
     $processes = @()
-    $singlePlayerTest = $scenario -in @('store','gallery','legacy','hands','render-tour','endurance','finish-shop')
+    $singlePlayerTest = $scenario -in @('store','gallery','legacy','hands','render-tour','endurance','finish-shop','dense-seed','aim-shop')
     $numbers = if ($singlePlayerTest) { 1 } else { 1..4 }
     $saveLock = $null
     $ownsSaveLock = $false
     try {
+        $required = switch ($scenario) {
+            'dense-join'   { 'dense.json','plan.tsv' }
+            'dense-resume' { 'almost.json','plan.tsv' }
+            'busy-empty'   { 'dense.json' }
+            'busy-full'    { 'dense.json' }
+        }
+        foreach ($file in $required) {
+            if (!(Test-Path -LiteralPath (Join-Path $run $file) -PathType Leaf)) {
+                throw "Missing $file for $scenario. Run dense-seed,dense-join first or supply -FixtureDirectory."
+            }
+        }
         # Only these two scenarios enter single player and touch its shared QA save slot.
         if ($scenario -in @('store','gallery')) {
             $saveLock = [Threading.Mutex]::new($false, 'Local\OddForge-CoopShopQA-Store')
@@ -69,7 +87,7 @@ foreach ($scenario in ($Cases | Select-Object -Unique)) {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'tests/fixtures/pre-gallery-room-v2.json') -Destination (Join-Path $folder 'legacy.json')
         }
         foreach ($number in $numbers) { $processes += Start-Peer $number $scenario $folder }
-        $seconds = if ($scenario -eq 'finish-shop') { 7350 } elseif ($scenario -eq 'endurance') { 3850 } elseif ($scenario -eq 'render-tour') { 480 } elseif ($scenario -eq 'store') { 1800 } elseif ($scenario -in @('full-shop','upper-shop')) { 600 } else { 240 }
+        $seconds = if ($scenario -eq 'finish-shop') { 7350 } elseif ($scenario -eq 'endurance') { 3850 } elseif ($scenario -eq 'render-tour') { 480 } elseif ($scenario -eq 'store') { 1800 } elseif ($scenario -in @('full-shop','upper-shop','dense-seed','dense-join','dense-resume','busy-full','busy-empty','throw-shop')) { 900 } else { 240 }
         $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
         $terminated = $false
         while (@($processes | Where-Object { !$_.HasExited }).Count -gt 0) {

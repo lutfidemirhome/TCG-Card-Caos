@@ -130,6 +130,7 @@ internal sealed class CoopShopLayout
 
         public void Place(WorldCard card, bool restoring)
         {
+            if (restoring) CardGroundStack.Untrack(card, restoringRoomPlacement: true);
             if (regular)
             {
                 var shelf = regular.GetComponentInParent<CardShelf>();

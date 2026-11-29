@@ -40,6 +40,7 @@ public partial class CoopShopQaPlayer
     string Wire(int from, int to, int n) => ResultPath("wire-" + from + "-" + to + "-" + n);
     void Send(ulong recipient, CoopCardMessage message)
     {
+        if (streamTransport) { WriteShopPacket((int)recipient, message); return; }
         if (mode.StartsWith("recover"))
             return;
         if (faults && peer == 4 && !repaired)
@@ -73,6 +74,7 @@ public partial class CoopShopQaPlayer
         try
         {
             net.Tick();
+            if (streamTransport) { ReadShopPackets(); return; }
             foreach (ulong from in peers)
             {
                 if ((int)from == peer)

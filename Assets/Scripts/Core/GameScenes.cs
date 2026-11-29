@@ -21,7 +21,10 @@ public static class GameScenes
         // A single-scene load discards the entire store. Rebuilding the remaining
         // piles for each of the thousands of cards being destroyed stalls the exit.
         if (SceneManager.GetActiveScene().name == CoopShop)
+        {
+            CoopShopCards.Active?.CloseScene();
             CardGroundStack.ClearAll();
+        }
         SceneManager.LoadScene(MainMenu);
     }
 }

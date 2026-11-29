@@ -112,7 +112,7 @@ public static class CardGroundStack
         InsertIntoSpatialBucket(card);
     }
 
-    public static void Untrack(WorldCard card)
+    public static void Untrack(WorldCard card, bool restoringRoomPlacement = false)
     {
         if (card == null)
             return;
@@ -137,7 +137,7 @@ public static class CardGroundStack
         RemoveFromSpatialBucket(card);
 
         if (GroundCards.Count >= BulkFlatStackThreshold)
-            RefreshCellAt(removedPos);
+            RefreshCellAt(removedPos, restoringRoomPlacement);
     }
 
     static void RemoveFromList(WorldCard card)
@@ -319,15 +319,23 @@ public static class CardGroundStack
     /// other share one — handing the whole cell to the pile layout stacked them into a floating
     /// staircase, and this runs on every pickup once the floor holds a few hundred cards.
     /// </summary>
-    static void RefreshCellAt(Vector3 worldPos)
+    static void RefreshCellAt(Vector3 worldPos, bool restoringRoomPlacement)
     {
         float cellSize = SpatialCellSize;
         long key = CellKey(worldPos, cellSize);
         CellSeedScratch.Clear();
 
-        for (int i = 0; i < GroundCards.Count; i++)
+        // During room replay, stationary cards already have a spatial entry. Shelving a
+        // restored card only removes that entry. Its old neighbours are still in their cells.
+        List<WorldCard> candidates = GroundCards;
+        if (restoringRoomPlacement)
         {
-            WorldCard card = GroundCards[i];
+            EnsureSpatialBucketsBuilt();
+            if (!SpatialBuckets.TryGetValue(key, out candidates)) return;
+        }
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            WorldCard card = candidates[i];
             if (card == null || card.IsInHand || card.IsPhysicsSimulating)
                 continue;
             if (CellKey(card.transform.position, cellSize) != key)
@@ -337,7 +345,7 @@ public static class CardGroundStack
         }
 
         RelayoutSeen.Clear();
-        bool spatialBucketsRebuilt = false;
+        bool spatialBucketsRebuilt = restoringRoomPlacement;
         for (int i = 0; i < CellSeedScratch.Count; i++)
         {
             WorldCard seed = CellSeedScratch[i];

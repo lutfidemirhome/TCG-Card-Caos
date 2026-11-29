@@ -46,7 +46,7 @@ public partial class CoopShopQaPlayer
         foreach (ulong id in peers)
         {
             bodies[id] = id == (ulong)peer ? localHand.transform : new GameObject("QA peer " + id).transform;
-            if (mode != "upper-shop" || id == (ulong)peer) continue;
+            if ((mode != "upper-shop" && !mode.StartsWith("busy-") && mode != "throw-shop") || id == (ulong)peer) continue;
             var view = bodies[id].gameObject.AddComponent<CoopAvatarView>();
             view.Configure(CoopAppearance.SavedAppearance((int)id - 1));
             view.SetPlayerName("Guest " + id, CoopPlayerColors.For(id, peers), id);

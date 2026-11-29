@@ -210,6 +210,12 @@ public partial class CoopShopQaPlayer
         var loose = layout.Cards.OrderBy(p => p.Value.ShelfCategoryId, StringComparer.Ordinal).ThenBy(p => p.Key).Select(p => p.Key).ToArray();
         Check(layout.Slots.Values.All(s => !s.Occupant) && loose.Length == 9710 && packs.Length == 110 && assignments.Count == 10260, "fresh full shop");
         Record($"Opening inventory: {loose.Length} loose cards, {packs.Length} sealed packs, {assignments.Count} matching slots.");
+        if (mode == "dense-seed")
+        {
+            System.IO.File.WriteAllLines(ResultPath("../plan.tsv"), assignments.Select(pair => pair.Key + "\t" + layout.SlotIds[pair.Value]));
+            // Keep one pack sealed for the next session and the busy-shop benchmark.
+            packs = packs.Take(packs.Length - 1).ToArray();
+        }
         // Audit the whole shop before sorting so one inaccessible card cannot hide others.
         Check(area.TryApproach(area.SpawnPoint, 2f, out var entrance), "entrance on navmesh");
         var probe = new FinishSeat { Feet = entrance };
@@ -268,6 +274,14 @@ public partial class CoopShopQaPlayer
                 }
             room.Tick();
             int total = seats.Sum(s => s.Placed);
+            if (mode == "dense-seed" && total >= 9747)
+            {
+                Check(room.UseCheckpoint(ResultPath("../dense.json"), false), "save the 95% shop");
+                Record($"Saved {total} placements from real play, {seats.Sum(s=>s.Packs)} packs opened.");
+                Time.captureDeltaTime = 0;
+                Time.timeScale = 1f;
+                yield break;
+            }
             if (total >= nextReport)
             {
                 Record($"Accepted {total} placements, {seats.Sum(s=>s.Packs)} packs, {seats.Sum(s=>s.Distance):F0} m along shop routes.");
