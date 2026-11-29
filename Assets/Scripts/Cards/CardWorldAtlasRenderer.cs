@@ -23,11 +23,11 @@ public sealed class CardWorldAtlasRenderer : MonoBehaviour
     static readonly int RectId = Shader.PropertyToID("_CardAtlasRect");
     static CardWorldAtlasRenderer _instance;
     static bool _unavailable;
-    CardWorldAtlas _catalog;
+    CardWorldAtlas _catalog, _gallery;
     Camera _camera;
     readonly Dictionary<WorldCard, Tracked> _byCard = new(6000);
     readonly List<Tracked> _cards = new(6000);
-    readonly Dictionary<(int, Texture, Color, Vector2, Vector2, float), Material> _materials = new();
+    readonly Dictionary<(Material, Texture, Color, Vector2, Vector2, float), Material> _materials = new();
     MaterialPropertyBlock _block;
     int _cursor;
 
@@ -52,7 +52,14 @@ public sealed class CardWorldAtlasRenderer : MonoBehaviour
 
     void Register(WorldCard card, MeshRenderer renderer, Material detail)
     {
-        if (!_catalog.TryGet(card.Definition.DefinitionId, out var item)) { Untrack(card); return; }
+        var catalog = _catalog;
+        if (!catalog.TryGet(card.Definition.DefinitionId, out var item))
+        {
+            if (!CoopSceneIdentities.Active) { Untrack(card); return; }
+            if (!_gallery) _gallery = Resources.Load<CardWorldAtlas>("CoopShop/WorldAtlas/Catalog");
+            catalog = _gallery;
+            if (!catalog || !catalog.TryGet(card.Definition.DefinitionId, out item)) { Untrack(card); return; }
+        }
         if (!_byCard.TryGetValue(card, out var entry))
         {
             entry = new Tracked { card = card, index = _cards.Count };
@@ -70,10 +77,11 @@ public sealed class CardWorldAtlasRenderer : MonoBehaviour
         // Custom tiling cannot repeat outside an atlas tile. Keep such cards on their authored material.
         if (scale != Vector2.one || offset != Vector2.zero) { Untrack(card); return; }
         float cull = detail.GetFloat("_Cull");
-        var key = (item.page, back, tint, scale, offset, cull);
+        var page = catalog.pages[item.page];
+        var key = (page, back, tint, scale, offset, cull);
         if (!_materials.TryGetValue(key, out var material))
         {
-            material = new Material(_catalog.pages[item.page]) { name = "World card atlas " + item.page, enableInstancing = true };
+            material = new Material(page) { name = "World card atlas " + item.page, enableInstancing = true };
             material.SetTexture("_CardBackMap", back);
             material.SetColor("_BaseColor", tint);
             material.SetTextureScale("_BaseMap", scale);

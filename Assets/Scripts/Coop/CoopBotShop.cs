@@ -8,18 +8,19 @@ using UnityEngine.SceneManagement;
 // Local peers use the same authority checks, scene inventory and hand anchors as Steam guests.
 public sealed class CoopBotShop : MonoBehaviour
 {
-    enum Work { Idle, Fetch, PickUp, Carry, Place, Walk, OpenPack }
+    enum Work { Idle, Fetch, PickUp, Carry, Place, Walk, OpenPack, Gather }
     sealed class Bot
     {
         public ulong Id;
         public NavMeshAgent Agent;
         public CoopAvatarView View;
         public readonly NavMeshPath Path = new NavMeshPath();
-        public readonly Queue<Guid> PackCards = new Queue<Guid>();
+        public readonly Queue<Guid> CarriedCards = new Queue<Guid>();
         public Work Work;
         public Guid Item, Slot;
         public bool Holding, Pack;
         public int Placements, Trips;
+        public int NextGatherAt;
         public float Wait, Deadline, WalkSpeed;
         public Vector3 Look;
     }
@@ -29,6 +30,7 @@ public sealed class CoopBotShop : MonoBehaviour
     readonly List<Guid> cards = new List<Guid>(), slabs = new List<Guid>(), packs = new List<Guid>();
     readonly Dictionary<(string, int), List<Guid>> destinations = new Dictionary<(string, int), List<Guid>>();
     readonly System.Random random = new System.Random(3181);
+    readonly List<WorldCard> nearbyCards = new List<WorldCard>(128);
     Transform player;
     CoopShopCards shop;
     ShopDogArea area;
@@ -87,6 +89,7 @@ public sealed class CoopBotShop : MonoBehaviour
             if (controller) StartRoom(controller);
             return;
         }
+        MoveBots();
         foreach (var bot in bots) Step(bot);
         shop.Tick();
     }
@@ -112,6 +115,7 @@ public sealed class CoopBotShop : MonoBehaviour
             agent.speed = 1.45f + .08f * i;
             agent.acceleration = 5f;
             agent.updateRotation = false;
+            agent.updatePosition = false;
             agent.stoppingDistance = .12f;
             agent.updateUpAxis = false;
             actor.SetActive(true);
@@ -146,6 +150,38 @@ public sealed class CoopBotShop : MonoBehaviour
         if (id == peers[0]) return player;
         var agent = bots[(int)id - 2]?.Agent;
         return agent ? agent.transform : null;
+    }
+
+    void MoveBots()
+    {
+        foreach (var bot in bots)
+        {
+            var agent = bot.Agent;
+            if (!agent.isOnNavMesh) continue;
+            var from = agent.transform.position;
+            var to = agent.nextPosition;
+            float fraction = TravelFraction(bot, from, to);
+            if (fraction < 1f)
+            {
+                var contact = Vector3.Lerp(from, to, fraction);
+                var side = Vector3.Cross(Vector3.up, to - contact);
+                var bypass = contact + side;
+                var filter = new NavMeshQueryFilter { agentTypeID = agent.agentTypeID, areaMask = agent.areaMask };
+                if (!NavMesh.Raycast(contact, bypass, out _, filter))
+                    contact = Vector3.Lerp(contact, bypass, TravelFraction(bot, contact, bypass));
+                agent.nextPosition = contact;
+            }
+            agent.transform.position = agent.nextPosition;
+        }
+    }
+
+    float TravelFraction(Bot bot, Vector3 from, Vector3 to)
+    {
+        float fraction = CoopActorCollision.TravelFraction(from, to, player.position);
+        foreach (var other in bots)
+            if (other != bot)
+                fraction = Mathf.Min(fraction, CoopActorCollision.TravelFraction(from, to, other.Agent.transform.position));
+        return fraction;
     }
     bool Claimed(Guid id)
     {
@@ -194,6 +230,32 @@ public sealed class CoopBotShop : MonoBehaviour
             if (!shop.BotAction(b.Id, CoopCardAction.Take, b.Item)) { Finish(b); return; }
             b.Holding = true;
             if (b.Pack) { b.Work = Work.OpenPack; b.Wait = Time.time + 1.15f; return; }
+            if (b.Id == 2 && b.Placements >= b.NextGatherAt)
+            {
+                b.Work = Work.Gather;
+                b.Wait = Time.time + .5f;
+                return;
+            }
+            if (!Carry(b)) Finish(b);
+        }
+        else if (b.Work == Work.Gather)
+        {
+            // Pick nearby ground cards one at a time using the same capacity and ownership checks as guests.
+            if (b.CarriedCards.Count + 1 < CardDimensions.MaxHandSize && GatherNext(b))
+            {
+                b.Wait = Time.time + .48f;
+                return;
+            }
+            b.NextGatherAt = b.Placements + Mathf.Max(3, b.CarriedCards.Count + 2);
+            if (b.CarriedCards.Count > 0)
+            {
+                var id = b.CarriedCards.Peek();
+                var hand = PlayerCardHand.Instance;
+                if (shop.BotThrow(b.Id, id, b.Agent.transform.forward * hand.ThrowSpeed))
+                {
+                    b.CarriedCards.Dequeue();
+                }
+            }
             if (!Carry(b)) Finish(b);
         }
         else if (b.Work == Work.OpenPack)
@@ -208,7 +270,7 @@ public sealed class CoopBotShop : MonoBehaviour
             PacksOpened++;
             foreach (var id in products)
             {
-                b.PackCards.Enqueue(id);
+                b.CarriedCards.Enqueue(id);
                 cards.Add(id);
             }
             b.Holding = false;
@@ -294,6 +356,22 @@ public sealed class CoopBotShop : MonoBehaviour
         return false;
     }
 
+    bool GatherNext(Bot b)
+    {
+        Vector3 center = b.Agent.transform.position;
+        CardGroundStack.CollectNearby(center, 2.2f, nearbyCards);
+        foreach (var card in nearbyCards)
+        {
+            if (!card || card.IsInHand || (card.transform.position - center).sqrMagnitude > 2.2f * 2.2f
+                || !shop.BotLayout.CardIds.TryGetValue(card, out var id) || Claimed(id) || !shop.BotCanFetch(id)) continue;
+            if (!shop.BotAction(b.Id, CoopCardAction.Take, id)) continue;
+            b.CarriedCards.Enqueue(id);
+            b.View.ReachFor(card.transform.position, .4f);
+            return true;
+        }
+        return false;
+    }
+
     bool FindSlot(Bot b, WorldCard card)
     {
         b.Slot = default;
@@ -314,36 +392,51 @@ public sealed class CoopBotShop : MonoBehaviour
 
     bool Patrol(Bot b)
     {
-        var points = area.RoamingPoints;
+        var points = area.ReachablePatrolPoints;
+        if (points.Count == 0) return false;
+        float currentFloor = area.FloorBelow(b.Agent.transform.position.y);
         int start = random.Next(points.Count);
-        for (int i = 0; i < points.Count; i++)
+        int attempts = 0;
+        for (int i = 0; i < points.Count && attempts < 3; i++)
         {
-            var p = points[(start + i) % points.Count];
-            if ((p.y > 3f) != (b.Agent.transform.position.y > 3f) && Route(b, p, Work.Walk)) return true;
+            var target = points[(start + i) % points.Count];
+            if (area.FloorBelow(target.y) == currentFloor) continue;
+            attempts++;
+            if (SetRoute(b, target, target, Work.Walk)) return true;
         }
         return false;
     }
 
     bool Route(Bot b, Vector3 target, Work work)
+        => area.TryApproach(target, 1.65f, out var approach) && SetRoute(b, approach, target, work);
+
+    bool SetRoute(Bot b, Vector3 approach, Vector3 target, Work work)
     {
-        if (!area.TryApproach(target, 1.65f, out var approach) || !b.Agent.CalculatePath(approach, b.Path)
+        if (!b.Agent.CalculatePath(approach, b.Path)
             || b.Path.status != NavMeshPathStatus.PathComplete || !b.Agent.SetPath(b.Path)) return false;
         b.Agent.isStopped = true;
         b.Work = work; b.Look = target; b.Deadline = Time.time + 70f;
         return true;
     }
 
+    void DropCarriedItem(Bot b)
+    {
+        var hand = PlayerCardHand.Instance;
+        if (hand && shop.BotThrow(b.Id, b.Item, b.Agent.transform.forward * hand.ThrowSpeed)) return;
+        shop.BotAction(b.Id, CoopCardAction.Return, b.Item);
+    }
+
     void Finish(Bot b)
     {
-        if (b.Holding) shop.BotAction(b.Id, CoopCardAction.Return, b.Item);
+        if (b.Holding) DropCarriedItem(b);
         b.Agent.ResetPath();
         b.Holding = b.Pack = false;
         b.Item = b.Slot = default;
-        while (b.PackCards.Count > 0)
+        while (b.CarriedCards.Count > 0)
         {
-            b.Item = b.PackCards.Dequeue();
+            b.Item = b.CarriedCards.Dequeue();
             if (FindSlot(b, shop.BotLayout.Cards[b.Item]) && Carry(b)) { b.Holding = true; return; }
-            shop.BotAction(b.Id, CoopCardAction.Return, b.Item);
+            DropCarriedItem(b);
             b.Item = b.Slot = default;
         }
         b.Work = Work.Idle;

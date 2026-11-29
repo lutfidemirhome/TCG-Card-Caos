@@ -9,7 +9,7 @@ using UnityEngine.SceneManagement;
 internal sealed class SteamCoopRooms : ICoopRooms, ICoopPlayerProfile, ICoopRoomControls, ICoopRoomInvites, ICoopMemberPortraits, ICoopVoiceSettings, IDisposable
 {
     const string ProtocolKey = "tcg_coop_protocol";
-    const string Protocol = "13";
+    const string Protocol = "14";
     const string HostKey = "tcg_host";
     const string PhaseKey = "tcg_phase";
     const string Waiting = "waiting", Playing = "playing";
@@ -376,31 +376,49 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopPlayerProfile, ICoopRoom
 
     void OnLobbyData(LobbyDataUpdate_t e)
     {
-        if (joinStep == JoinStep.Metadata && e.m_ulSteamIDLobby == joinTarget.m_SteamID && e.m_ulSteamIDMember == e.m_ulSteamIDLobby)
+        if (e.m_ulSteamIDLobby == joinTarget.m_SteamID && e.m_ulSteamIDMember == e.m_ulSteamIDLobby)
         {
-            if (e.m_bSuccess != 0) ReadJoinSettings();
-            else { CancelGate(); SetStatus(LocalizationKeys.CoopFailed); }
+            if (joinStep == JoinStep.Metadata)
+            {
+                if (e.m_bSuccess != 0) ReadJoinSettings();
+                else RejectJoin(LocalizationKeys.CoopRoomUnavailable);
+                return;
+            }
+            if (joinStep == JoinStep.Password || joinStep == JoinStep.Verification)
+            {
+                string reason = EntryRejection(out var owner, out var locked);
+                if (e.m_bSuccess == 0 || owner != expectedOwner) RejectJoin(LocalizationKeys.CoopRoomUnavailable);
+                else if (reason != null) RejectJoin(reason);
+                else if (locked == "0") { admission.CancelRequest(); JoinSteamLobby(); }
+                return;
+            }
         }
-        else if (HasLobby && e.m_ulSteamIDLobby == lobby.m_SteamID) RefreshLobby();
+        if (HasLobby && e.m_ulSteamIDLobby == lobby.m_SteamID) RefreshLobby();
+    }
+
+    void RejectJoin(string reason)
+    {
+        CancelGate();
+        SetStatus(reason);
+    }
+
+    string EntryRejection(out CSteamID owner, out string locked)
+    {
+        locked = SteamMatchmaking.GetLobbyData(joinTarget, LockedKey);
+        ulong.TryParse(SteamMatchmaking.GetLobbyData(joinTarget, HostKey), out ulong ownerId);
+        owner = new CSteamID(ownerId);
+        if (!Compatible(joinTarget) || (locked != "0" && locked != "1") || ownerId == 0) return LocalizationKeys.CoopFailed;
+        if (SteamMatchmaking.GetLobbyData(joinTarget, "tcg_removed_" + LocalId) == "1") return "coop.removed";
+        if (!OpenPhase(joinTarget) && SteamMatchmaking.GetLobbyData(joinTarget, "tcg_played_" + LocalId) != "1") return "coop.closed";
+        int limit = SteamMatchmaking.GetLobbyMemberLimit(joinTarget);
+        return limit > 0 && SteamMatchmaking.GetNumLobbyMembers(joinTarget) >= limit ? "coop.full" : null;
     }
 
     void ReadJoinSettings()
     {
-        string locked = SteamMatchmaking.GetLobbyData(joinTarget, LockedKey);
-        string reason = null;
-        bool validOwner = ulong.TryParse(SteamMatchmaking.GetLobbyData(joinTarget, HostKey), out ulong owner) && owner != 0;
-        if (!Compatible(joinTarget) || (locked != "0" && locked != "1") || !validOwner) reason = LocalizationKeys.CoopFailed;
-        else if (SteamMatchmaking.GetLobbyData(joinTarget, "tcg_removed_" + LocalId) == "1") reason = "coop.removed";
-        else if (!OpenPhase(joinTarget) && SteamMatchmaking.GetLobbyData(joinTarget, "tcg_played_" + LocalId) != "1") reason = "coop.closed";
-        else if (SteamMatchmaking.GetLobbyMemberLimit(joinTarget) > 0 &&
-                 SteamMatchmaking.GetNumLobbyMembers(joinTarget) >= SteamMatchmaking.GetLobbyMemberLimit(joinTarget)) reason = "coop.full";
-        if (reason != null)
-        {
-            CancelGate();
-            SetStatus(reason);
-            return;
-        }
-        expectedOwner = new CSteamID(owner);
+        string reason = EntryRejection(out var owner, out var locked);
+        if (reason != null) { RejectJoin(reason); return; }
+        expectedOwner = owner;
         if (locked == "0") { JoinSteamLobby(); return; }
         joinStep = JoinStep.Password;
         SetStatus(null);
@@ -425,8 +443,9 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopPlayerProfile, ICoopRoom
         if (joinStep != JoinStep.Verification) return;
         admission.CancelRequest();
         if (granted) { JoinSteamLobby(); return; }
+        if (!incorrect) { RejectJoin(EntryRejection(out _, out _) ?? LocalizationKeys.CoopFailed); return; }
         joinStep = JoinStep.Password;
-        SetStatus(incorrect ? LocalizationKeys.CoopWrongPassword : LocalizationKeys.CoopFailed);
+        SetStatus(LocalizationKeys.CoopWrongPassword);
     }
 
     void JoinSteamLobby()
@@ -443,8 +462,12 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopPlayerProfile, ICoopRoom
     {
         var id = new CSteamID(result.m_ulSteamIDLobby);
         bool joined = !failure && result.m_EChatRoomEnterResponse == (uint)EChatRoomEnterResponse.k_EChatRoomEnterResponseSuccess;
-        string rejection = !failure && result.m_EChatRoomEnterResponse == (uint)EChatRoomEnterResponse.k_EChatRoomEnterResponseFull
-            ? "coop.full" : LocalizationKeys.CoopFailed;
+        string rejection = failure ? LocalizationKeys.CoopFailed : ((EChatRoomEnterResponse)result.m_EChatRoomEnterResponse) switch
+        {
+            EChatRoomEnterResponse.k_EChatRoomEnterResponseFull => "coop.full",
+            EChatRoomEnterResponse.k_EChatRoomEnterResponseDoesntExist => LocalizationKeys.CoopRoomUnavailable,
+            _ => LocalizationKeys.CoopFailed
+        };
         if (!AcceptEntry(id, joined, rejection)) return;
         CSteamID owner = SteamMatchmaking.GetLobbyOwner(id);
         string phase = SteamMatchmaking.GetLobbyData(id, PhaseKey);

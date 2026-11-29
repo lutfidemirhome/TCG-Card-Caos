@@ -68,8 +68,7 @@ public sealed partial class CoopShopCards
 
     void PutKeyDown(CoopCardMessage state)
     {
-        var body = playerBody(state.Actor);
-        if (body) state.Position = FloorBy(body);
+        state.Position = DropPosition(state.Actor, state.Position);
         state.Action = CoopCardAction.KeyGround;
         state.Actor = 0;
         state.Rotation = keys[state.Card].AuthoredRotation;

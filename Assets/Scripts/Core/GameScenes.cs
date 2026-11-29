@@ -15,4 +15,13 @@ public static class GameScenes
 
     public static bool IsActiveGameScene() =>
         IsGameScene(SceneManager.GetActiveScene());
+
+    public static void ReturnToMenu()
+    {
+        // A single-scene load discards the entire store. Rebuilding the remaining
+        // piles for each of the thousands of cards being destroyed stalls the exit.
+        if (SceneManager.GetActiveScene().name == CoopShop)
+            CardGroundStack.ClearAll();
+        SceneManager.LoadScene(MainMenu);
+    }
 }

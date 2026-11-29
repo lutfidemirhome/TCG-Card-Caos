@@ -221,6 +221,54 @@ public sealed class CoopCardSkillTests
     }
 
     [Test]
+    public void TwoGuestsTryingTheLastSealedPackGetOneHolderAndOneDenial()
+    {
+        var node = new GameObject("Last sealed pack");
+        node.transform.SetParent(root.transform, false);
+        var pack = node.AddComponent<WorldBoosterPack>();
+        pack.Initialize(null, preRolledContents: CardCatalog.All.Where(c => c.IsJapanese).Take(5).ToArray(), packSet: PackCardSet.Japanese);
+        StartRoom(Host);
+        var layout = typeof(CoopShopCards).GetField("layout", Private).GetValue(room);
+        object[] args = { pack, Guid.Empty };
+        Assert.That(layout.GetType().GetMethod("PackId").Invoke(layout, args), Is.True);
+        room.Receive(Guest, new CoopCardMessage { Action = CoopCardAction.Sync });
+        room.Receive(Other, new CoopCardMessage { Action = CoopCardAction.Sync });
+        var take = new CoopCardMessage { Action = CoopCardAction.Take, Card = (Guid)args[1], Request = 1 };
+        room.Receive(Guest, take);
+        room.Receive(Other, take);
+        room.Receive(Other, take);
+        room.Tick();
+        Assert.That(room.PickupPack(pack), Is.False);
+        Assert.That(sent.Any(e => e.peer == Other && e.packet.Action == CoopCardAction.Denied && e.packet.Card == take.Card), Is.True);
+        Assert.That(sent.Where(e => e.packet.Action == CoopCardAction.Held && e.packet.Card == take.Card)
+            .Select(e => e.packet.Actor).Distinct(), Is.EquivalentTo(new[] { Guest }));
+    }
+
+    [TestCase(PsaCardSet.English)]
+    [TestCase(PsaCardSet.Japanese)]
+    public void TwoGuestsFillingTheSameLastPsaSlotKeepBothPrints(PsaCardSet language)
+    {
+        var cabinet = root.AddComponent<PsaCabinet>();
+        var node = new GameObject("Last available PSA slot");
+        node.transform.SetParent(root.transform, false);
+        var slot = node.AddComponent<PsaCabinetSlot>();
+        slot.SetSlotNumber(8);
+        cabinet.CollectSlots();
+        var first = Spawn(Vector3.up, language: language);
+        var second = Spawn(Vector3.up + Vector3.right, language: language);
+        StartRoom(Host);
+        var layout = typeof(CoopShopCards).GetField("layout", Private).GetValue(room);
+        var slotId = ((Dictionary<Component, Guid>)layout.GetType().GetField("SlotIds").GetValue(layout))[slot];
+        room.Receive(Guest, new CoopCardMessage { Action = CoopCardAction.Take, Card = Id(first), Request = 1 });
+        room.Receive(Other, new CoopCardMessage { Action = CoopCardAction.Take, Card = Id(second), Request = 1 });
+        room.Receive(Guest, new CoopCardMessage { Action = CoopCardAction.Shelve, Card = Id(first), Slot = slotId, Request = 2, Revision = 1 });
+        room.Receive(Other, new CoopCardMessage { Action = CoopCardAction.Shelve, Card = Id(second), Slot = slotId, Request = 2, Revision = 2 });
+        Assert.That(slot.OccupiedCard, Is.SameAs(first));
+        Assert.That(second.IsInHand, Is.True);
+        Assert.That(sent.Any(x => x.peer == Other && x.packet.Action == CoopCardAction.Denied && x.packet.Card == Id(second)), Is.True);
+    }
+
+    [Test]
     public void RacingAutoshelfRequestsForDuplicatePsaPrintsLeaveTheSecondCardWithItsOwner()
     {
         var cabinet = root.AddComponent<PsaCabinet>();

@@ -86,7 +86,9 @@ public static class CardCatalog
         if (string.IsNullOrWhiteSpace(definitionId))
             return false;
 
-        return ById.TryGetValue(definitionId, out definition);
+        if (ById.TryGetValue(definitionId, out definition)) return true;
+        var gallery = CoopSceneIdentities.Active;
+        return gallery && gallery.TryGetFloorCard(definitionId, out definition);
     }
 
     public static bool TryGetByCategorySlot(string categoryId, int slotNumber, out CardDefinition definition)

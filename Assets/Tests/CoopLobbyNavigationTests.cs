@@ -20,7 +20,8 @@ public class CoopLobbyNavigationTests
         public bool RequiresPassword;
         public bool IsPrivate => false;
         public bool IsLocked => false;
-        public string StatusKey => null;
+        public string StatusKey { get; private set; }
+        public void RejectEntry(string reason) { NeedsPassword = false; StatusKey = reason; CoopSession.Notify(); }
         public ulong LocalId => IsHost ? 1UL : 2UL;
         public string DisplayName { get; set; } = "Mavi <TCG>";
         public ulong HostId => 1;
@@ -556,6 +557,43 @@ public class CoopLobbyNavigationTests
         Assert.That(room.NeedsPassword, Is.False);
         Assert.That(room.Searches, Is.EqualTo(2));
         Assert.That(ButtonWith(label).interactable, Is.True);
+    }
+
+    [UnityTest]
+    public IEnumerator ClosedRoomDismissesPasswordAndAllowsAnotherSelection()
+    {
+        room.RequiresPassword = true;
+        Click("coop.browse");
+        yield return null;
+        string roomLabel = "Public shop   1 / 4 · " + Localization.Get(LocalizationKeys.CoopLocked);
+        ButtonWith(roomLabel).onClick.Invoke();
+        yield return null;
+        Assert.That(menu.GetComponentsInChildren<TMP_InputField>().Single().contentType, Is.EqualTo(TMP_InputField.ContentType.Password));
+        room.RejectEntry(LocalizationKeys.CoopRoomUnavailable);
+        yield return null;
+        Assert.That(menu.GetComponentsInChildren<TMP_InputField>(), Is.Empty);
+        var original = Localization.CurrentLanguage;
+        try
+        {
+            for (int i = 0; i < GameLanguages.Count; i++)
+            {
+                Localization.SetLanguagePreview((GameLanguage)i);
+                yield return null;
+                string caption = Localization.Get(LocalizationKeys.CoopRoomUnavailable);
+                var label = menu.GetComponentsInChildren<TMP_Text>().First(t => t.text == caption);
+                Assert.That(caption, Is.Not.EqualTo(LocalizationKeys.CoopRoomUnavailable));
+                Assert.That(label.font, Is.SameAs(UiMenuFont.Font));
+                label.ForceMeshUpdate();
+                Assert.That(label.isTextTruncated, Is.False, caption);
+            }
+        }
+        finally { Localization.SetLanguagePreview(original); }
+        yield return null;
+        Click(LocalizationKeys.CoopRefresh);
+        yield return null;
+        ButtonWith(roomLabel).onClick.Invoke();
+        yield return null;
+        Assert.That(room.NeedsPassword, Is.True);
     }
 
     [UnityTest]

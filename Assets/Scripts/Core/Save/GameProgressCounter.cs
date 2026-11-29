@@ -164,7 +164,8 @@ public static class GameProgressCounter
 
         totalShelves = CountLive(AllShelves) + CountLive(AllPsaCabinets);
         totalCabinets = totalShelves;
-        totalCards = ResolveFullCardTotal();
+        var gallery = CoopSceneIdentities.Active;
+        totalCards = ResolveFullCardTotal() + (gallery ? gallery.FloorCards.Count : 0);
     }
 
     static int ResolveFullCardTotal()

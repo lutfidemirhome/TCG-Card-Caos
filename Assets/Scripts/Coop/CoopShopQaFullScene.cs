@@ -44,9 +44,21 @@ public partial class CoopShopQaPlayer
         GamePause.SetPaused(false);
         localHand = PlayerCardHand.Instance;
         foreach (ulong id in peers)
+        {
             bodies[id] = id == (ulong)peer ? localHand.transform : new GameObject("QA peer " + id).transform;
+            if (mode != "upper-shop" || id == (ulong)peer) continue;
+            var view = bodies[id].gameObject.AddComponent<CoopAvatarView>();
+            view.Configure(CoopAppearance.SavedAppearance((int)id - 1));
+            view.SetPlayerName("Guest " + id, CoopPlayerColors.For(id, peers), id);
+        }
+        if (mode == "upper-shop") BuildUpperFixtures();
         var syncTime = Stopwatch.StartNew();
         net = new CoopShopCards((ulong)peer, 1, fullRoster, Send, id => bodies[id]);
+        if (mode == "upper-shop")
+        {
+            Check(net.BotLayout.PackId(pack, out source), "upper floor pack identity");
+            productIds = net.BotLayout.Products(source);
+        }
         while (!net.SkillsReady) yield return null;
         Record("shop synchronization ms=" + syncTime.ElapsedMilliseconds);
     }
@@ -60,7 +72,7 @@ public partial class CoopShopQaPlayer
         {
             net.Dispose();
             net = null;
-            SceneManager.LoadScene(GameScenes.MainMenu);
+            GameScenes.ReturnToMenu();
             while (!CoopSession.CanEnter) yield return null;
             WriteMarker("guest-away");
         }
@@ -73,7 +85,7 @@ public partial class CoopShopQaPlayer
             StandNear(jp.transform.position);
             Check(localHand.TryPickupPack(jp), "guest picks up Japanese pack");
             while (!jp.IsHeld) yield return null;
-            var upstairs = FindAnyObjectByType<ShopDogArea>().RoamingPoints.First(point => point.y > 4f);
+            var upstairs = FindAnyObjectByType<ShopDogArea>().RoamingPoints.First(point => point.y > 12f);
             StandNear(upstairs);
             WriteMarker("carried-upstairs");
             while (!Exists("open-upstairs")) yield return null;
@@ -105,7 +117,7 @@ public partial class CoopShopQaPlayer
             bodies[3].position = jp.transform.position;
             WriteMarker("carry-pack", packId.ToString());
             while (!Exists("carried-upstairs")) yield return null;
-            bodies[3].position = FindAnyObjectByType<ShopDogArea>().RoamingPoints.First(point => point.y > 4f);
+            bodies[3].position = FindAnyObjectByType<ShopDogArea>().RoamingPoints.First(point => point.y > 12f);
             WriteMarker("open-upstairs");
             while (!Exists("opened-upstairs")) yield return null;
             Check(layout.Products(packId).All(id => layout.Cards.ContainsKey(id)), "five products collected upstairs");

@@ -1,5 +1,4 @@
 using UnityEngine;
-using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 /// <summary>
@@ -352,7 +351,7 @@ public class InGamePauseView : MonoBehaviour
         Hide();
         GamePause.SetPaused(false);
         GameSaveStore.SaveBeforeLeaveGameplay();
-        SceneManager.LoadScene(GameScenes.MainMenu);
+        GameScenes.ReturnToMenu();
     }
 
     static void Wire(Button button, UnityEngine.Events.UnityAction action)

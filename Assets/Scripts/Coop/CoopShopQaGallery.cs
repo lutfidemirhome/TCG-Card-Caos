@@ -27,6 +27,30 @@ public partial class CoopShopQaPlayer
         BeginPhase("three-bot shop");
         yield return Enter("coop");
         var gallery = ShopRoot("Third Floor");
+        var wallPrints = new[] { "GlacierRay", "PetalHare", "EclipseOwl", "DuneScarab" };
+        var cameraTransform = Camera.main.transform;
+        var previousPosition = cameraTransform.position;
+        var previousRotation = cameraTransform.rotation;
+        var seen = new System.Collections.Generic.HashSet<string>();
+        int lowerFrames = 0;
+        foreach (var frame in SceneManager.GetActiveScene().GetRootGameObjects().Where(r => r.name.StartsWith("Paintings_wmgwnw_02")))
+        {
+            var display = frame.GetComponentInChildren<MeshRenderer>();
+            var centre = display.bounds.center;
+            if (centre.y < 9f)
+            {
+                Check(!wallPrints.Contains(display.sharedMaterial.name), "original lower floor print");
+                lowerFrames++;
+                continue;
+            }
+            string expected = wallPrints[(centre.y > 13.6f ? 2 : 0) + (centre.x > 0f ? 1 : 0)];
+            Check(display.sharedMaterial.name == expected && seen.Add(expected), "upper gallery print " + expected);
+            cameraTransform.position = centre + Vector3.forward * 2.4f;
+            cameraTransform.LookAt(centre);
+            SaveBackgroundFrame(ResultPath(expected + ".png"));
+        }
+        Check(lowerFrames == 5 && seen.SetEquals(wallPrints), "all nine framed shop posters");
+        cameraTransform.SetPositionAndRotation(previousPosition, previousRotation);
         Check(SceneManager.sceneCount == 1 && SceneManager.GetActiveScene().name == GameScenes.CoopShop
             && gallery && gallery.activeInHierarchy && FindAnyObjectByType<CoopBotShop>(), "the whole co-op shop and bots load in one scene");
         var fourth = ShopRoot("Fourth Floor");
@@ -60,9 +84,41 @@ public partial class CoopShopQaPlayer
         }
         Check(!ShopRoot("Ceiling") && !ShopRoot("Fence_09 (22)") && !ShopRoot("Fence_09 (36)") && !ShopRoot("Fence_09 (37)"),
             "co-op has open stairs and no low ceiling");
-        Check(FindObjectsByType<CardShelf>().Length >= shelves, "the co-op shop includes the original shelves");
-        foreach (var renderer in gallery.GetComponentsInChildren<MeshRenderer>())
-            Check(renderer.sharedMaterials.All(m => m) && renderer.GetComponent<MeshFilter>().sharedMesh, "geometry on " + renderer.name);
+        Check(FindObjectsByType<CardShelf>().Length == shelves + 79, "exactly 79 additional wall displays");
+        var newShelves = new[] { gallery, fourth }.SelectMany(f => f.transform.Find("Japanese wall cabinets")
+            .GetComponentsInChildren<CardShelf>()).ToArray();
+        Check(newShelves.Length == 79 && newShelves.Select(s => s.CategoryId).Distinct().Count() == 79
+            && newShelves.All(s => CardShelfCategories.IsJapanese(s.CategoryId)), "unique Japanese wall cabinets");
+        var authoredCards = new[] { gallery.transform.Find("Third-floor Japanese cards"),
+            fourth.transform.Find("Fourth-floor Japanese cards"), ShopRoot("Entrance overflow").transform }
+            .SelectMany(t => t.GetComponentsInChildren<WorldCard>(true)).ToArray();
+        Check(authoredCards.Length == 4780 && authoredCards.All(c => !c.UsesPsaSlab && c.Definition && c.Definition.IsJapanese && c.Definition.FrontTexture)
+            && authoredCards.Select(c => c.Definition.DefinitionId).Distinct().Count() == 4780, "one usable Japanese card for every new slot");
+        var entranceCards = ShopRoot("Entrance overflow").GetComponentsInChildren<WorldCard>();
+        var patches = entranceCards.GroupBy(card => new Vector2Int(Mathf.FloorToInt(card.transform.position.x),
+            Mathf.FloorToInt(card.transform.position.z))).ToArray();
+        Check(entranceCards.Length == 3007 && patches.Length >= 450 && patches.Max(p => p.Count()) <= 16,
+            "ground-floor gallery cards use the shop floor without dense piles");
+        var progress = GameProgressCounter.Capture();
+        var hud = FindAnyObjectByType<InGameHudView>();
+        string CounterText(string name) => hud.transform.Find("Panel_TopLeft/" + name).GetComponent<TMPro.TMP_Text>().text;
+        Check(progress.totalCards == 10260 && progress.totalCabinets == 186
+            && CounterText("CardsValue").EndsWith(" / " + progress.totalCards)
+            && CounterText("ShelvesValue").EndsWith(" / " + progress.totalCabinets),
+            "top-left HUD counts loose cards and pack contents once, and all physical cabinets");
+        var categories = authoredCards.GroupBy(c => c.ShelfCategoryId).ToDictionary(g => g.Key, g => g.ToArray());
+        foreach (var shelf in newShelves)
+        {
+            var prints=categories[shelf.CategoryId];
+            Check(prints.Length == shelf.CountPlaceableSlots() && prints.GroupBy(c => c.ShelfSlotNumber).All(g => g.Count() == 10),
+                "ten complete series for " + shelf.CategoryId);
+        }
+        foreach (Transform section in gallery.transform)
+        {
+            if (section.name == "Japanese wall cabinets" || section.name == "Third-floor Japanese cards") continue;
+            foreach (var renderer in section.GetComponentsInChildren<MeshRenderer>())
+                Check(renderer.sharedMaterials.All(m => m) && renderer.GetComponent<MeshFilter>().sharedMesh, "geometry on " + renderer.name);
+        }
         var player = FindAnyObjectByType<FirstPersonController>();
         var area = FindAnyObjectByType<ShopDogArea>();
         void CheckJoints(GameObject floor, string stairGroup, float x)
@@ -185,6 +241,7 @@ public partial class CoopShopQaPlayer
         Photo("west-stair-joint", new Vector3(-5.72f, 4.44f, 6.67f));
         yield return Walk(-5.72f, 8.05f, 4.304f);
         Photo("second-floor-entrance", new Vector3(-5.7f, 7.3f, 2.1f));
+        Photo("ground-floor-card-spread", new Vector3(2.2f, .08f, -4f));
         BeginPhase("climb to the third floor, walk the U and descend");
         yield return Walk(-5.72f, 1.45f, 8.548f);
         Photo("west-stringer-above", new Vector3(-6.63f, 8.39f, 3.09f));

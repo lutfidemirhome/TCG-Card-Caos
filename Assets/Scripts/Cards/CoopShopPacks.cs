@@ -55,9 +55,8 @@ public sealed partial class CoopShopCards
     {
         var pack = layout.AvailablePack(id);
         if (!pack) return;
-        var body = playerBody(packHolders[id]);
         Commit(new CoopCardMessage { Card = id, Action = CoopCardAction.Ground,
-            Position = body ? FloorBy(body) : pack.transform.position, Rotation = Quaternion.identity });
+            Position = DropPosition(packHolders[id], pack.transform.position), Rotation = Quaternion.identity });
     }
 
     bool ApplyPack(CoopCardMessage m, WorldBoosterPack pack, bool restoring)
@@ -88,10 +87,11 @@ public sealed partial class CoopShopCards
                 var body = playerBody(m.Actor);
                 anchor.Follow(body);
                 packAnchors[m.Card] = anchor;
+                ArrangeRemoteHand(m.Actor);
                 void AtGrip()
                 {
                     if (anchor && pack && pack.transform.parent == anchor.transform)
-                        pack.ApplyHeldPose(Vector3.zero, Quaternion.Euler(0, 165, -12), CoopHeldAnchor.HeldScale);
+                        pack.ApplyHeldPose(Vector3.zero, Quaternion.identity, CoopHeldAnchor.HeldScale);
                 }
                 if (restoring || !body) { pack.RestoreIntoHand(anchor.transform, CoopHeldAnchor.HeldScale); AtGrip(); }
                 else
@@ -118,6 +118,7 @@ public sealed partial class CoopShopCards
             CardGroundStack.TrackPhysicsPack(pack);
         }
         RemovePackAnchor(m.Card);
+        if (previous != 0 && previous != local) ArrangeRemoteHand(previous);
         if (local == host && pack.IsPhysicsSimulating) movingPacks[m.Card] = pack;
         if (!restoring && m.Action == CoopCardAction.Flight && old.Action == CoopCardAction.Held)
             GameSoundEffects.Play(GameSoundEffects.Id.CardThrow);
@@ -126,7 +127,11 @@ public sealed partial class CoopShopCards
 
     void RemovePackAnchor(Guid id)
     {
-        if (packAnchors.TryGetValue(id, out var anchor) && anchor) UnityEngine.Object.Destroy(anchor.gameObject);
+        if (packAnchors.TryGetValue(id, out var anchor) && anchor)
+        {
+            anchor.Follow(null);
+            UnityEngine.Object.Destroy(anchor.gameObject);
+        }
         packAnchors.Remove(id);
     }
 

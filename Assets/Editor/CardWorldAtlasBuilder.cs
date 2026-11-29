@@ -7,17 +7,39 @@ using UnityEngine;
 public static class CardWorldAtlasBuilder
 {
     const string Folder = "Assets/Resources/Cards/WorldAtlas";
+    const string GalleryFolder = "Assets/Resources/CoopShop/WorldAtlas";
     const int Size = 4096, TileWidth = 128, TileHeight = 256, Padding = 16;
     const int Columns = Size / TileWidth, PerPage = Columns * (Size / TileHeight);
 
     [MenuItem("TCG Card Chaos/Diagnostics/Bake Distant Card Atlases")]
-    public static void Bake()
+    public static void Bake() => Bake(Folder, "Assets/Resources/Cards/Definitions", false);
+
+    [MenuItem("TCG Card Chaos/Diagnostics/Bake Co-op Gallery Card Atlases")]
+    public static void BakeGallery() => Bake(GalleryFolder, "Assets/CoopShop/JapaneseGallery", true);
+
+    static void Bake(string folder, string sourceFolder, bool gallery)
     {
         if (Application.isPlaying) throw new System.InvalidOperationException("Exit Play mode before baking.");
-        Directory.CreateDirectory(Folder);
-        var definitions = AssetDatabase.FindAssets("t:CardDefinition", new[] { "Assets/Resources/Cards/Definitions" })
+        Directory.CreateDirectory(folder);
+        var definitions = AssetDatabase.FindAssets("t:CardDefinition", new[] { sourceFolder })
             .Select(id => AssetDatabase.LoadAssetAtPath<CardDefinition>(AssetDatabase.GUIDToAssetPath(id)))
             .Where(d => d && d.FrontTexture).OrderBy(d => d.DefinitionId, System.StringComparer.Ordinal).ToArray();
+        string path = folder + "/Catalog.asset";
+        var catalog = AssetDatabase.LoadAssetAtPath<CardWorldAtlas>(path);
+        int pageCount = (definitions.Length + PerPage - 1) / PerPage;
+        var signatures = new string[gallery ? pageCount : 0];
+        if (gallery)
+        {
+            for (int page = 0; page < pageCount; page++)
+            {
+                var hash = new Hash128();
+                for (int i = page * PerPage; i < Mathf.Min((page + 1) * PerPage, definitions.Length); i++)
+                    hash.Append(AssetDatabase.GetAssetDependencyHash(AssetDatabase.GetAssetPath(definitions[i])).ToString());
+                signatures[page] = hash.ToString();
+            }
+            if (catalog && catalog.sourceSignatures != null && signatures.SequenceEqual(catalog.sourceSignatures)
+                && catalog.pages.Length == pageCount && catalog.pages.All(p => p && p.mainTexture)) return;
+        }
         var entries = new List<CardWorldAtlas.Entry>(definitions.Length);
         var pages = new List<Material>();
         var previousRT = RenderTexture.active;
@@ -31,8 +53,16 @@ public static class CardWorldAtlasBuilder
             for (int start = 0; start < definitions.Length; start += PerPage)
             {
                 int page = start / PerPage;
-                var pixels = new Color32[Size * Size];
                 int count = Mathf.Min(PerPage, definitions.Length - start);
+                if (gallery && catalog && catalog.sourceSignatures != null && page < catalog.sourceSignatures.Length
+                    && page < catalog.pages.Length && catalog.pages[page] && catalog.pages[page].mainTexture
+                    && catalog.entries.Length >= start + count && catalog.sourceSignatures[page] == signatures[page])
+                {
+                    pages.Add(catalog.pages[page]);
+                    for (int i = 0; i < count; i++) entries.Add(catalog.entries[start + i]);
+                    continue;
+                }
+                var pixels = new Color32[Size * Size];
                 for (int i = 0; i < count; i++)
                 {
                     var definition = definitions[start + i];
@@ -56,7 +86,7 @@ public static class CardWorldAtlasBuilder
                 RenderTexture.active = previousRT;
                 var atlas = new Texture2D(Size, Size, TextureFormat.RGB24, false, false);
                 atlas.SetPixels32(pixels); atlas.Apply(false);
-                string texturePath = $"{Folder}/Page{page:D2}.png";
+                string texturePath = $"{folder}/Page{page:D2}.png";
                 File.WriteAllBytes(texturePath, atlas.EncodeToPNG());
                 Object.DestroyImmediate(atlas);
                 AssetDatabase.ImportAsset(texturePath, ImportAssetOptions.ForceSynchronousImport);
@@ -75,7 +105,7 @@ public static class CardWorldAtlasBuilder
                 standalone.textureCompression = TextureImporterCompression.CompressedHQ;
                 importer.SetPlatformTextureSettings(standalone);
                 importer.SaveAndReimport();
-                string materialPath = $"{Folder}/Page{page:D2}.mat";
+                string materialPath = $"{folder}/Page{page:D2}.mat";
                 var material = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
                 if (!material) { material = new Material(Shader.Find("TCG/Card Color Preserving")); AssetDatabase.CreateAsset(material, materialPath); }
                 material.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>(texturePath));
@@ -85,9 +115,8 @@ public static class CardWorldAtlasBuilder
                 EditorUtility.SetDirty(material); pages.Add(material);
                 File.WriteAllText("Temp/world-atlas-bake.txt", $"Page {page + 1}, cards {entries.Count}/{definitions.Length}");
             }
-            string path = Folder + "/Catalog.asset";
-            var catalog = AssetDatabase.LoadAssetAtPath<CardWorldAtlas>(path);
             if (!catalog) { catalog = ScriptableObject.CreateInstance<CardWorldAtlas>(); AssetDatabase.CreateAsset(catalog, path); }
+            catalog.sourceSignatures = signatures;
             catalog.pages = pages.ToArray(); catalog.entries = entries.ToArray(); EditorUtility.SetDirty(catalog);
             AssetDatabase.SaveAssets();
             File.WriteAllText("Temp/world-atlas-bake.txt", $"COMPLETE: {entries.Count} cards, {pages.Count} pages.");
@@ -98,5 +127,15 @@ public static class CardWorldAtlasBuilder
             RenderTexture.active = previousRT; GL.sRGBWrite = previousSRGB;
             rt.Release(); Object.DestroyImmediate(rt); Object.DestroyImmediate(readback);
         }
+    }
+}
+
+
+public sealed class CoopGalleryAtlasBuildCheck : UnityEditor.Build.IPreprocessBuildWithReport
+{
+    public int callbackOrder => 0;
+    public void OnPreprocessBuild(UnityEditor.Build.Reporting.BuildReport report)
+    {
+        if (!GameBuildVariant.IsDemo) CardWorldAtlasBuilder.BakeGallery();
     }
 }

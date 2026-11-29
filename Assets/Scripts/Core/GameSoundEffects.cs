@@ -150,7 +150,7 @@ public class GameSoundEffects : MonoBehaviour
 
     void PlayInternal(string resourceFolder, string clipName, float volumeScale)
     {
-        if (!GameAudioSettings.SfxEnabled)
+        if (GameAudioSettings.SilentQa || !GameAudioSettings.SfxEnabled)
             return;
 
         AudioClip clip = LoadClip(resourceFolder, clipName);

@@ -55,6 +55,7 @@ public class PlayerCardHand : MonoBehaviour
     [Header("Throw")]
     [SerializeField] float dropScaleTransitionDuration = 0.12f;
     [SerializeField] float throwSpeed = 4.5f;
+    internal float ThrowSpeed => throwSpeed;
     [SerializeField] float throwAimFallbackDistance = 8f;
     [SerializeField] KeyCode dropKey = KeyCode.Q;
 

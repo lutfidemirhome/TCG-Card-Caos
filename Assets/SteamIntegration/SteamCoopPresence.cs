@@ -66,8 +66,10 @@ internal sealed class SteamCoopPresence : IDisposable
     readonly List<ulong> removed = new List<ulong>();
     readonly Callback<SteamNetworkingMessagesSessionRequest_t> requested;
     ulong local, host;
-    uint sequence;
+    uint sequence, lastCorrection;
     float nextSend;
+    Vector3 lastHostPosition;
+    bool hostPositionKnown;
     FirstPersonController player;
     ulong runRoom;
     bool localRun;
@@ -126,6 +128,13 @@ internal sealed class SteamCoopPresence : IDisposable
         {
             nextSend = now + SendInterval;
             Vector3 p = player.transform.position;
+            if (local == host)
+            {
+                if (hostPositionKnown && ConstrainTravel(local, lastHostPosition, ref p))
+                    player.ApplyCoopContact(p);
+                lastHostPosition = p;
+                hostPositionKnown = true;
+            }
             var pose = new Pose { Room = room, Actor = local, Sequence = ++sequence, Appearance = CoopAppearance.Selected, Wardrobe = CoopAppearance.Wardrobe, X = p.x, Y = p.y, Z = p.z, Yaw = player.transform.eulerAngles.y };
             if (local == host) Broadcast(pose);
             else Send(host, pose);
@@ -141,7 +150,16 @@ internal sealed class SteamCoopPresence : IDisposable
                 ulong sender = msg.m_identityPeer.GetSteamID64();
                 if (!CanTalk(sender) || msg.m_cbSize != PoseSize) continue;
                 var pose = Marshal.PtrToStructure<Pose>(msg.m_pData);
-                if (pose.Room != room || pose.Actor == local || !allowed.Contains(pose.Actor) || !pose.Valid) continue;
+                if (pose.Room != room || !allowed.Contains(pose.Actor) || !pose.Valid) continue;
+                if (pose.Actor == local)
+                {
+                    if (sender == host && unchecked((int)(pose.Sequence - lastCorrection)) > 0)
+                    {
+                        player.ApplyCoopContact(Position(pose));
+                        lastCorrection = pose.Sequence;
+                    }
+                    continue;
+                }
                 if (local == host && pose.Actor != sender) continue;
                 bool first = !avatars.TryGetValue(pose.Actor, out Remote avatar);
                 if (first)
@@ -153,6 +171,17 @@ internal sealed class SteamCoopPresence : IDisposable
                     RefreshRun(room, pose.Actor, avatar);
                 }
                 else if (unchecked((int)(pose.Sequence - avatar.Target.Sequence)) <= 0) continue;
+                if (local == host)
+                {
+                    Vector3 next = Position(pose);
+                    bool adjusted = first ? FindClearArrival(pose.Actor, ref next)
+                        : ConstrainTravel(pose.Actor, Position(avatar.Target), ref next);
+                    if (adjusted)
+                    {
+                        pose.X = next.x; pose.Y = next.y; pose.Z = next.z;
+                        Send(pose.Actor, pose);
+                    }
+                }
                 avatar.Receive(pose, now, first);
                 if (avatar.View.Appearance != pose.Appearance || !avatar.View.Wardrobe.Equals(pose.Wardrobe))
                 {
@@ -168,6 +197,38 @@ internal sealed class SteamCoopPresence : IDisposable
     }
 
     static Vector3 Position(Pose pose) => new Vector3(pose.X, pose.Y, pose.Z);
+
+    bool FindClearArrival(ulong actor, ref Vector3 position)
+    {
+        bool Occupied(Vector3 point)
+        {
+            if (CoopActorCollision.OverlapsPlayer(point, player.transform.position)) return true;
+            foreach (var entry in avatars)
+                if (entry.Key != actor && CoopActorCollision.OverlapsPlayer(point, Position(entry.Value.Target))) return true;
+            return false;
+        }
+        if (!Occupied(position)) return false;
+        for (int ring = 1; ring <= 3; ring++)
+            for (int i = 0; i < 8; i++)
+            {
+                var offset = Quaternion.Euler(0f, i * 45f, 0f) * Vector3.forward * (.9f * ring);
+                if (!CoopActorCollision.TryArrivalPoint(position + offset, out var spot) || Occupied(spot)) continue;
+                position = spot;
+                return true;
+            }
+        return false;
+    }
+
+    bool ConstrainTravel(ulong actor, Vector3 from, ref Vector3 to)
+    {
+        float fraction = actor == local ? 1f : CoopActorCollision.TravelFraction(from, to, player.transform.position);
+        foreach (var entry in avatars)
+            if (entry.Key != actor)
+                fraction = Mathf.Min(fraction, CoopActorCollision.TravelFraction(from, to, Position(entry.Value.Target)));
+        if (fraction >= 1f) return false;
+        to = Vector3.Lerp(from, to, fraction);
+        return true;
+    }
 
     static void RefreshRun(ulong room, ulong id, Remote remote)
     {
@@ -204,7 +265,11 @@ internal sealed class SteamCoopPresence : IDisposable
             SteamNetworkingMessages.CloseChannelWithUser(ref peer, Channel);
         }
         if (!avatars.TryGetValue(id, out Remote avatar)) return;
-        if (avatar.Body) UnityEngine.Object.Destroy(avatar.Body);
+        if (avatar.Body)
+        {
+            avatar.Body.SetActive(false);
+            UnityEngine.Object.Destroy(avatar.Body);
+        }
         avatars.Remove(id);
     }
 
@@ -214,7 +279,8 @@ internal sealed class SteamCoopPresence : IDisposable
         allowed.Clear();
         player = null;
         runRoom = 0;
-        sequence = 0;
+        sequence = lastCorrection = 0;
+        hostPositionKnown = false;
         nextSend = 0;
     }
 

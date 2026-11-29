@@ -27,6 +27,7 @@ public static class LocalizationKeys
     public const string CoopPreview = "coop.preview";
     public const string CoopEmpty = "coop.empty";
     public const string CoopWorking = "coop.working";
+    public const string CoopRoomUnavailable = "coop.room_unavailable";
     public const string CoopFailed = "coop.failed";
     public const string CoopOverlay = "coop.overlay";
     public const string CoopHostLeft = "coop.host_left";

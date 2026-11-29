@@ -13,6 +13,7 @@ public sealed class CardWorldAtlas : ScriptableObject
         public Vector4 uvRect;
     }
 
+    [HideInInspector] public string[] sourceSignatures;
     public Material[] pages;
     public Entry[] entries;
     Dictionary<string, Entry> _lookup;

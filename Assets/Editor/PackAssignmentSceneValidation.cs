@@ -33,6 +33,17 @@ public static class PackAssignmentSceneValidation
                 catalogIds.Add(definition.DefinitionId, definition);
         }
 
+        // Gallery cards belong only to this authored co-op scene. Sealed packs still use the shared catalog.
+        var floorOnly = new HashSet<CardDefinition>();
+        foreach (var root in layout.gameObject.scene.GetRootGameObjects())
+            foreach (var map in root.GetComponentsInChildren<CoopSceneIdentities>(true))
+                foreach (var card in map.FloorCards)
+                {
+                    if (!card || !card.FrontTexture || string.IsNullOrWhiteSpace(card.DefinitionId)
+                        || !card.IsJapanese || !floorOnly.Add(card) || !catalogIds.TryAdd(card.DefinitionId, card))
+                        errors.Add("Co-op galeri kataloğunda eksik veya yinelenen kart: " + (card ? card.name : "(boş)"));
+                }
+
         var assigned = new Dictionary<string, string>(StringComparer.Ordinal);
         var persistentIds = new Dictionary<string, string>(StringComparer.Ordinal);
         WorldBoosterPack[] packs = layout.GetComponentsInChildren<WorldBoosterPack>(true);
@@ -73,7 +84,7 @@ public static class PackAssignmentSceneValidation
                 CheckPersistentId(card, card.name, persistentIds, errors, required: false);
                 if (card.UsesPsaSlab)
                     continue;
-                if (!IsCatalogDefinition(card.Definition))
+                if (!floorOnly.Contains(card.Definition) && !IsCatalogDefinition(card.Definition))
                     errors.Add(card.name + ": sahnedeki kart kayıt sisteminin kataloğunda tekil bir kart olarak bulunamadı.");
                 if (card.Definition == null || string.IsNullOrWhiteSpace(card.Definition.DefinitionId))
                     continue;
@@ -82,7 +93,7 @@ public static class PackAssignmentSceneValidation
                 if (assigned.TryGetValue(card.Definition.DefinitionId, out string pack))
                     errors.Add(card.Definition.DefinitionId + ": sahnede bir kartı var ve " + pack + " içinde de atanmış.");
             }
-        foreach (CardDefinition definition in CardCatalog.All)
+        foreach (CardDefinition definition in catalogIds.Values)
             if (definition != null && definition.FrontTexture != null
                 && !string.IsNullOrWhiteSpace(definition.DefinitionId)
                 && !sceneCards.Contains(definition.DefinitionId) && !assigned.ContainsKey(definition.DefinitionId))

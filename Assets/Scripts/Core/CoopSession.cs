@@ -112,7 +112,7 @@ public static class CoopSession
     public static bool TryReturnAfterRoomClosed()
     {
         if (GameSceneLoader.IsLoading) return false;
-        if (GameScenes.IsActiveGameScene()) SceneManager.LoadScene(GameScenes.MainMenu);
+        if (GameScenes.IsActiveGameScene()) GameScenes.ReturnToMenu();
         return true;
     }
 

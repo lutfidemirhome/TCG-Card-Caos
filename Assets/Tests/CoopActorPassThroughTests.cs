@@ -71,7 +71,7 @@ public sealed class CoopActorPassThroughTests
     }
 
     [Test]
-    public void TwoPlayerCapsulesCrossInBothDirectionsAfterRestoreAndStillHitTheWallAndFloor()
+    public void TwoPlayersBlockOneAnotherAfterRestoreAndStillHitTheWallAndFloor()
     {
         var first = Player("First player", Vector3.left * 1.5f);
         var second = Player("Second player", Vector3.right * 1.5f);
@@ -89,12 +89,13 @@ public sealed class CoopActorPassThroughTests
                 b.Move(new Vector3(-.05f * direction, -.012f, 0));
                 closest = Mathf.Min(closest, Mathf.Abs(a.transform.position.x - b.transform.position.x));
             }
-            Assert.That(closest, Is.LessThan(.09f), "The capsules must occupy the same horizontal position during the crossing");
-            Assert.That((a.transform.position.x - Origin.x) * direction, Is.GreaterThan(1.38f));
-            Assert.That((b.transform.position.x - Origin.x) * direction, Is.LessThan(-1.38f));
+            Assert.That(closest, Is.InRange(.56f, .74f), "Head-on players must meet without crossing");
+            Assert.That((a.transform.position.x - b.transform.position.x) * direction, Is.LessThan(0f));
             Assert.That(a.isGrounded && b.isGrounded, Is.True);
             Assert.That(Mathf.Abs(a.transform.position.y), Is.LessThan(.06f));
         }
+        RestoreAt(second, Origin + Vector3.forward * 2f);
+        Physics.SyncTransforms();
         CollisionFlags contact = CollisionFlags.None;
         for (int i = 0; i < 140; i++) contact |= a.Move(new Vector3(.055f, -.012f, 0));
         Assert.That((contact & CollisionFlags.Sides) != 0 && a.isGrounded, Is.True);
@@ -102,11 +103,9 @@ public sealed class CoopActorPassThroughTests
     }
 
     [Test]
-    public void RoomAppearanceAndWardrobeSwapsLeaveThePassageOpenButDoNotMaskARealWall()
+    public void RemoteAvatarBlocksMovementAcrossOutfitChangesWithoutMaskingTheWall()
     {
         var remote = Node("Cube remote body", Vector3.zero);
-        var body = remote.AddComponent<CapsuleCollider>();
-        body.height = 1.8f; body.radius = .35f; body.center = Vector3.up * .9f;
         var held = new GameObject("Held item with its own interaction layer");
         held.transform.SetParent(remote.transform, false);
         int cardLayer = LayerMask.NameToLayer(CardLayers.WorldCardLayerName);
@@ -119,20 +118,37 @@ public sealed class CoopActorPassThroughTests
         for (int character = 0; character < CoopAppearance.Characters; character++)
         {
             view.Configure(CoopAppearance.Encode(character, character % CoopAppearance.Outfits));
-            Assert.That(view.Model && view.Grip && body.enabled, Is.True);
+            Assert.That(remote.GetComponents<CapsuleCollider>().Length, Is.EqualTo(1));
+            Assert.That(view.Model && view.Grip && remote.GetComponent<CapsuleCollider>().enabled, Is.True);
             Assert.That(held.layer, Is.EqualTo(cardLayer), "Changing clothes must not reassign held items to the actor layer");
             RestoreAt(player, Origin + new Vector3(-1.25f, .03f, 0));
             Physics.SyncTransforms();
             Assert.That(InteractionOcclusion.IsOccluded(ray, 3f, 6f), Is.False);
             Assert.That(InteractionOcclusion.IsOccluded(ray, 5.8f, 6f), Is.True);
             for (int i = 0; i < 50; i++) capsule.Move(new Vector3(.05f, -.012f, 0));
-            Assert.That(player.transform.position.x - Origin.x, Is.GreaterThan(1.15f));
+            Assert.That(player.transform.position.x - Origin.x, Is.InRange(-.72f, -.55f));
         }
+        remote.SetActive(false);
+        Physics.SyncTransforms();
+        for (int i = 0; i < 45; i++) capsule.Move(new Vector3(.05f, -.012f, 0));
+        Assert.That(player.transform.position.x - Origin.x, Is.GreaterThan(1.4f));
+    }
+
+    [Test]
+    public void BufferedNetworkMotionCannotSkipAnAvatarOrBlockAnotherFloor()
+    {
+        var start = Vector3.left * 2f;
+        var end = Vector3.right * 3f;
+        float contact = CoopActorCollision.TravelFraction(start, end, Vector3.zero);
+        Assert.That(Vector3.Lerp(start, end, contact).x, Is.EqualTo(-.6f).Within(.001f));
+        Assert.That(CoopActorCollision.TravelFraction(Vector3.left * .55f, start, Vector3.zero), Is.EqualTo(1f));
+        Assert.That(CoopActorCollision.TravelFraction(start, end, Vector3.up * 4f), Is.EqualTo(1f));
+        Assert.That(CoopActorCollision.TravelFraction(start, end, Vector3.forward), Is.EqualTo(1f));
     }
 
 #if UNITY_EDITOR || TCG_COOP_SIMULATION
     [UnityTest]
-    public IEnumerator ShopDogAndBotWalkDirectlyThroughEachOtherAndThePlayerOnTheBakedShopFloor()
+    public IEnumerator PlayersAndBotsMakeContactWhileTheDogCrossesBothOnTheBakedShopFloor()
     {
         var ready = typeof(CardInstancedRenderManager).GetProperty(nameof(CardInstancedRenderManager.IsGameplayReady));
         bool wasReady = CardInstancedRenderManager.IsGameplayReady, wasVisible = GameSettings.Current.showDog;
@@ -204,19 +220,31 @@ public sealed class CoopActorPassThroughTests
                 walker.autoBraking = false;
                 walker.stoppingDistance = .05f;
             }
+            var moveBots = typeof(CoopBotShop).GetMethod("MoveBots", Private);
+            // A disabled manager leaves navigation active. Apply the production movement step manually.
+            void WarpBot(NavMeshAgent agent, Vector3 pos)
+            {
+                Assert.That(area.TryApproach(pos, 1.5f, out var onFloor), Is.True, $"No floor near {pos:F3}");
+                Assert.That(agent.Warp(onFloor), Is.True, $"Could not place bot on {onFloor:F3}");
+                agent.transform.position = agent.nextPosition;
+            }
+            WarpBot(walkers[1], Origin + new Vector3(-2f, .06f, 3f));
+            WarpBot(walkers[2], Origin + new Vector3(2f, .06f, 3f));
+            RestoreAt(owner, Origin + Vector3.forward * 2f);
             Vector3 playerBefore = owner.transform.position;
             foreach (float direction in new[] { 1f, -1f })
             {
                 Assert.That(area.TryApproach(Origin - Vector3.right * (2f * direction), .8f, out Vector3 start), Is.True);
                 Assert.That(area.TryApproach(Origin + Vector3.right * (2f * direction), .8f, out Vector3 end), Is.True);
                 Assert.That(dogAgent.Warp(start), Is.True, $"Dog must bind to the sampled floor at {start:F3}");
-                Assert.That(teammate.Warp(end), Is.True, $"Bot must bind to the sampled floor at {end:F3}");
+                WarpBot(teammate, end);
                 dogAgent.isStopped = teammate.isStopped = false;
                 Assert.That(dogAgent.SetDestination(end) && teammate.SetDestination(start), Is.True);
                 float closest = float.PositiveInfinity, deviation = 0f;
                 for (int frame = 0; frame < 120; frame++)
                 {
                     yield return null;
+                    moveBots.Invoke(bots, null);
                     Vector3 dogAt = dogAgent.transform.position, peerAt = teammate.transform.position;
                     closest = Mathf.Min(closest, Vector2.Distance(new Vector2(dogAt.x, dogAt.z), new Vector2(peerAt.x, peerAt.z)));
                     deviation = Mathf.Max(deviation, Mathf.Abs(dogAt.z - Origin.z), Mathf.Abs(peerAt.z - Origin.z));
@@ -228,6 +256,53 @@ public sealed class CoopActorPassThroughTests
                 Assert.That(deviation, Is.LessThan(.16f), "A head-on encounter must not cause a sideways detour");
                 Assert.That(Vector3.Distance(owner.transform.position, playerBefore), Is.LessThan(.01f));
             }
+            // Player walks directly through the dog's physical visual in both directions.
+            dogAgent.ResetPath();
+            Assert.That(area.TryApproach(Origin, 1f, out var centreFloor) && dogAgent.Warp(centreFloor), Is.True);
+            WarpBot(teammate, Origin + Vector3.forward * 2f);
+            var cc = owner.GetComponent<CharacterController>();
+            foreach (float dir in new[] { 1f, -1f })
+            {
+                RestoreAt(owner, Origin - dir * Vector3.right * 1.3f);
+                Physics.SyncTransforms();
+                for (int i = 0; i < 55; i++) cc.Move(new Vector3(.05f * dir, -.012f, 0));
+                Assert.That((owner.transform.position.x - Origin.x) * dir, Is.GreaterThan(1.2f));
+            }
+            // The dog also walks through a stationary player, while a bot on the exact
+            // same route has to wait or walk around that person.
+            RestoreAt(owner, Origin + .03f * Vector3.up);
+            WarpBot(teammate, Origin + Vector3.left * 2f);
+            Assert.That(area.TryApproach(Origin + Vector3.left * 2f, 1f, out var dogStart) && dogAgent.Warp(dogStart), Is.True);
+            Assert.That(area.TryApproach(Origin + Vector3.right * 2f, .8f, out var across), Is.True);
+            dogAgent.isStopped = teammate.isStopped = false;
+            Assert.That(dogAgent.SetDestination(across) && teammate.SetDestination(across), Is.True);
+            float closestBot = 100f, closestDog = 100f;
+            for (int frame = 0; frame < 120; frame++)
+            {
+                yield return null;
+                moveBots.Invoke(bots, null);
+                closestBot = Mathf.Min(closestBot, Vector3.ProjectOnPlane(teammate.transform.position - owner.transform.position, Vector3.up).magnitude);
+                closestDog = Mathf.Min(closestDog, Vector3.ProjectOnPlane(dogAgent.transform.position - owner.transform.position, Vector3.up).magnitude);
+                if (teammate.transform.position.x > Origin.x + 1.4f && dogAgent.transform.position.x > Origin.x + 1.4f) break;
+            }
+            Assert.That(closestBot, Is.InRange(.57f, .74f),
+                $"Bot at {teammate.transform.position:F3}, goal {across:F3}, path {teammate.pathStatus}, remaining {teammate.remainingDistance}");
+            Assert.That(closestDog, Is.LessThan(.18f));
+            Assert.That(dogAgent.transform.position.x - Origin.x, Is.GreaterThan(1.4f));
+            RestoreAt(owner, Origin + Vector3.back * 2f);
+            var stationary = walkers[1];
+            WarpBot(stationary, Origin);
+            WarpBot(teammate, Origin + Vector3.left * 2f);
+            teammate.isStopped = false;
+            Assert.That(teammate.SetDestination(across), Is.True);
+            float nearestPeer = 100f;
+            for (int frame = 0; frame < 90; frame++)
+            {
+                yield return null;
+                moveBots.Invoke(bots, null);
+                nearestPeer = Mathf.Min(nearestPeer, Vector3.ProjectOnPlane(teammate.transform.position - stationary.transform.position, Vector3.up).magnitude);
+            }
+            Assert.That(nearestPeer, Is.InRange(.57f, .74f), "Bots represent physical teammates");
             var filter = new NavMeshQueryFilter { agentTypeID = ShopDogArea.AgentTypeId, areaMask = 1 };
             Assert.That(area.TryApproach(Origin, .8f, out Vector3 middle), Is.True);
             Assert.That(NavMesh.Raycast(middle, middle + Vector3.right * 5.5f, out var boundary, filter), Is.True);

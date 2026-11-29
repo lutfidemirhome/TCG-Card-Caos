@@ -32,17 +32,19 @@ internal sealed class CoopCardFlights
 
     public void Forget(Guid id) => tracked.Remove(id);
 
-    public void Start(WorldCard card, CoopCardMessage m)
+    public void Start(WorldCard card, CoopCardMessage m, bool fromHand)
     {
+        var visiblePosition = card.transform.position;
+        var visibleRotation = card.transform.rotation;
         if (host)
         {
             if (!card.IsPhysicsSimulating)
             {
-                card.transform.SetPositionAndRotation(m.Position, m.Rotation);
+                if (!fromHand) card.transform.SetPositionAndRotation(m.Position, m.Rotation);
                 card.DropWithPhysics(m.Velocity);
             }
         }
-        else ShowGround(card, m.Position, m.Rotation, true);
+        else ShowGround(card, fromHand ? visiblePosition : m.Position, fromHand ? visibleRotation : m.Rotation, true);
         tracked[m.Card] = new Flight { Card = card, State = m, From = card.transform.position,
             FromRotation = card.transform.rotation, SampleTime = Time.unscaledTime };
     }

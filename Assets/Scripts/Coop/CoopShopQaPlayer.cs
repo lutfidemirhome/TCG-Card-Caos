@@ -138,6 +138,18 @@ public partial class CoopShopQaPlayer : MonoBehaviour
             yield return BackgroundSteps();
         else if (mode == "gallery")
             yield return WalkGallery();
+        else if (mode == "hands")
+            yield return VisibleRemoteHand();
+        else if (mode == "render-tour")
+            yield return RenderedTour();
+        else if (mode == "legacy")
+            yield return LegacyRoom();
+        else if (mode == "endurance")
+            yield return FourFloorEndurance();
+        else if (mode == "finish-shop")
+            yield return FinishFullShop();
+        else if (mode == "upper-shop")
+            yield return UpperShop();
         else if (mode == "full-shop")
             yield return FullScene();
         else if (mode == "store")
@@ -192,12 +204,14 @@ public partial class CoopShopQaPlayer : MonoBehaviour
     float entry;
     IEnumerator Leave()
     {
+        double start = Time.realtimeSinceStartupAsDouble;
         var pause = FindAnyObjectByType<InGamePauseView>(FindObjectsInactive.Include);
         Invoke(pause, "LeaveToMenu");
         while (!CoopSession.CanEnter)
             yield return null;
         for (int i = 0; i < 8; i++)
             yield return null;
+        Record("return to menu ms=" + Mathf.RoundToInt((float)((Time.realtimeSinceStartupAsDouble - start) * 1000)));
     }
 
     static void StandNear(Vector3 near)

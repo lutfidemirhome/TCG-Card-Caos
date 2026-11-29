@@ -29,13 +29,27 @@ internal sealed class CoopShopLayout
         var cards = UnityEngine.Object.FindObjectsByType<WorldCard>();
         var seen = new HashSet<Guid>();
         var repeated = new HashSet<Guid>();
-        foreach (var card in cards)
-            if (Guid.TryParse(PersistentId.Resolve(card), out var id) && !seen.Add(id)) repeated.Add(id);
-        foreach (var card in cards)
+        var persistentIds = new Guid[cards.Length];
+        for (int i = 0; i < cards.Length; i++)
         {
+            // An object without PersistentId only has a path fallback, which cannot be a GUID.
+            if (!cards[i].TryGetComponent<PersistentId>(out var source)) continue;
+            source.EnsureAssigned();
+            if (Guid.TryParse(source.Value, out var id))
+            {
+                persistentIds[i] = id;
+                if (!seen.Add(id)) repeated.Add(id);
+            }
+        }
+        for (int i = 0; i < cards.Length; i++)
+        {
+            var card = cards[i];
             if (card.IsPackReveal) continue;
-            if (!authored.TryGetValue(card.transform, out var id) && (!Guid.TryParse(PersistentId.Resolve(card), out id) || repeated.Contains(id)))
-                id = SceneKey(hash, card.transform);
+            if (!authored.TryGetValue(card.transform, out var id))
+            {
+                id = persistentIds[i];
+                if (id == Guid.Empty || repeated.Contains(id)) id = LegacySceneKey(hash, card.transform);
+            }
             AddCard(id, card);
         }
         foreach (var slot in UnityEngine.Object.FindObjectsByType<CardShelfSlot>())

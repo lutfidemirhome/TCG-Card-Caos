@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-// A presentation-only rig. First-person players never instantiate this component.
+// In the shop the avatar also carries the remote player's collision capsule.
 [DefaultExecutionOrder(60)]
 public sealed class CoopAvatarView : MonoBehaviour
 {
@@ -55,7 +55,7 @@ public sealed class CoopAvatarView : MonoBehaviour
         Model.transform.localScale = prefab.transform.localScale * ModelScale;
         if (groundFeet && CoopSession.InShop)
         {
-            foreach (var body in GetComponents<Collider>()) CoopActorCollision.ConfigureBody(body);
+            CoopActorCollision.ConfigureRemote(gameObject, feet);
             CoopActorCollision.ConfigureVisual(Model);
         }
         Appearance = appearance;

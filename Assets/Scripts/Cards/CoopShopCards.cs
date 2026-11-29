@@ -51,9 +51,11 @@ public sealed partial class CoopShopCards : IDisposable
         public int JoinRows = -1;
         public bool JoinedComplete;
     }
+    readonly List<Guid> fanOrder = new List<Guid>(16);
     const uint ReplayWindow = 128;
     readonly Guid stream = Guid.NewGuid();
     readonly Dictionary<ulong, ReplayCursor> cursors = new Dictionary<ulong, ReplayCursor>();
+    readonly Dictionary<ulong, (Vector3 position, Vector3 forward)> lastBodyPoses = new Dictionary<ulong, (Vector3, Vector3)>(CoopSession.Capacity);
     readonly List<ulong> departedPeers = new List<ulong>();
     readonly CoopCardFlights flights;
     readonly CoopShopLayout layout;
@@ -75,6 +77,16 @@ public sealed partial class CoopShopCards : IDisposable
         if (action == CoopCardAction.Take && !BotCanFetch(card)) return false;
         states.TryGetValue(card, out var old);
         return HandleRequest(actor, new CoopCardMessage { Action = action, Card = card, Slot = slot, Revision = old.Revision, Request = ++nextRequest });
+    }
+
+    internal bool BotThrow(ulong actor, Guid id, Vector3 velocity)
+    {
+        if (local != host || actor == local || !IsMember(actor) || !states.TryGetValue(id, out var heldCard)) return false;
+        var pose = layout.Cards.TryGetValue(id, out var card) && card ? card.transform : layout.AvailablePack(id)?.transform;
+        if (!pose) return false;
+        return HandleRequest(actor, new CoopCardMessage { Action = CoopCardAction.Throw, Card = id,
+            Revision = heldCard.Revision, Request = ++nextRequest, Position = pose.position,
+            Rotation = pose.rotation, Velocity = velocity });
     }
 #endif
     public bool ReadyForInteraction => local == host || sharedProgress.HasValue;
@@ -122,6 +134,12 @@ public sealed partial class CoopShopCards : IDisposable
         if (closed || !shopScene.isLoaded) return;
         if (local == host)
         {
+            for (int i = 0; i < members.Count; i++)
+            {
+                ulong actor = members[i];
+                Transform body = playerBody(actor);
+                if (body) lastBodyPoses[actor] = (body.position, body.forward);
+            }
             ReleaseDepartedKeys();
             changed.Clear();
             foreach (var id in held) if (!IsMember(states[id].Actor)) changed.Add(id);
@@ -174,6 +192,12 @@ public sealed partial class CoopShopCards : IDisposable
             }
         }
         TickPacks();
+        if (local == host && lastBodyPoses.Count != 0)
+        {
+            departedPeers.Clear();
+            foreach (ulong actor in lastBodyPoses.Keys) if (!IsMember(actor)) departedPeers.Add(actor);
+            foreach (ulong actor in departedPeers) lastBodyPoses.Remove(actor);
+        }
         flights.Tick();
         TickRoomSkills();
         TickCheckpoint();
@@ -468,6 +492,9 @@ public sealed partial class CoopShopCards : IDisposable
                     break;
                 case CoopCardAction.Throw:
                     if (!InReach(actor, m.Position) || !(m.Velocity.sqrMagnitude <= 100f) || !UnitRotation(m.Rotation)) return false;
+                    // Every observer starts at their visible hand and follows the same host solver.
+                    m.Position = card.transform.position;
+                    m.Rotation = card.transform.rotation;
                     m.Action = CoopCardAction.Flight;
                     break;
                 case CoopCardAction.Return:
@@ -492,19 +519,28 @@ public sealed partial class CoopShopCards : IDisposable
         return body && (body.position + Vector3.up - position).sqrMagnitude <= 36f;
     }
 
-    static Vector3 FloorBy(Transform body)
+    Vector3 DropPosition(ulong actor, Vector3 fallback)
     {
-        var origin = body.position + body.forward * .65f + Vector3.up;
+        var body = playerBody(actor);
+        if (body) return FloorBy(body);
+        // Steam can remove the avatar before the inventory observes the departure.
+        return lastBodyPoses.TryGetValue(actor, out var pose) ? FloorBy(pose.position, pose.forward) : fallback;
+    }
+
+    static Vector3 FloorBy(Transform body) => FloorBy(body.position, body.forward);
+
+    static Vector3 FloorBy(Vector3 position, Vector3 forward)
+    {
+        var origin = position + forward * .65f + Vector3.up;
         int mask = CoopActorCollision.EnvironmentMask(Physics.DefaultRaycastLayers & ~CardLayers.WorldCardMask);
         return Physics.Raycast(origin, Vector3.down, out var hit, 6f, mask,
-            QueryTriggerInteraction.Ignore) ? hit.point + Vector3.up * .01f : body.position + Vector3.up * .01f;
+            QueryTriggerInteraction.Ignore) ? hit.point + Vector3.up * .01f : position + Vector3.up * .01f;
     }
 
     void Release(Guid id)
     {
         var previous = states[id];
-        var body = playerBody(previous.Actor);
-        Vector3 position = body ? FloorBy(body) : previous.Position;
+        Vector3 position = DropPosition(previous.Actor, previous.Position);
         Commit(new CoopCardMessage { Card = id, Action = CoopCardAction.Ground, Position = position, Rotation = Quaternion.identity });
     }
 
@@ -616,17 +652,24 @@ public sealed partial class CoopShopCards : IDisposable
                     Transform body = playerBody(m.Actor);
                     anchor.Follow(body);
                     remoteHands.Add(m.Card, anchor);
+                    ArrangeRemoteHand(m.Actor);
                     void AtGrip()
                     {
                         if (!anchor || !card || card.transform.parent != anchor.transform) return;
-                        card.transform.localRotation = Quaternion.Euler(0, 165, -12);
+                        card.transform.localPosition = Vector3.zero;
+                        card.transform.localRotation = Quaternion.identity;
                         card.transform.localScale = Vector3.one * CoopHeldAnchor.HeldScale;
-                        ArrangeRemoteHand(m.Actor);
                     }
-                    if (restoring || !body || packProduct) { card.RestoreIntoHand(anchor.transform, CoopHeldAnchor.HeldScale); AtGrip(); }
+                    if (restoring || !body) { card.RestoreIntoHand(anchor.transform, CoopHeldAnchor.HeldScale); AtGrip(); }
                     else
                     {
-                        if (body.TryGetComponent<CoopAvatarView>(out var view)) view.ReachFor(card.transform.position, .4f);
+                        if (packProduct)
+                        {
+                            // Other players see the cards emerge from the opened pack at the palm.
+                            card.transform.position = body.TryGetComponent<CoopAvatarView>(out var carrier) && carrier.Grip
+                                ? carrier.Grip.position + body.forward * .12f + Vector3.up * .15f : anchor.transform.position;
+                        }
+                        else if (body.TryGetComponent<CoopAvatarView>(out var view)) view.ReachFor(card.transform.position, .4f);
                         card.BeginPickupFlight(anchor.transform, CoopHeldAnchor.HeldScale, .4f, .18f, AtGrip);
                         anchor.Track(card);
                     }
@@ -644,7 +687,7 @@ public sealed partial class CoopShopCards : IDisposable
                 display.Place(card, restoring);
                 break;
             case CoopCardAction.Flight:
-                flights.Start(card, m);
+                flights.Start(card, m, !restoring && previous.Action == CoopCardAction.Held);
                 if (!restoring && previous.Action == CoopCardAction.Held) GameSoundEffects.Play(GameSoundEffects.Id.CardThrow);
                 break;
             case CoopCardAction.Ground:
@@ -654,6 +697,7 @@ public sealed partial class CoopShopCards : IDisposable
         // Drop/shelve reparents the card first, so destroying the old hand cannot destroy it.
         if (oldHand)
         {
+            oldHand.Follow(null);
             UnityEngine.Object.Destroy(oldHand.gameObject);
             ArrangeRemoteHand(previous.Actor);
         }
@@ -664,10 +708,22 @@ public sealed partial class CoopShopCards : IDisposable
 
     void ArrangeRemoteHand(ulong actor)
     {
-        int index = 0;
-        foreach (var pair in remoteHands)
-            if (states[pair.Key].Actor == actor && layout.Cards[pair.Key].transform.parent == pair.Value.transform)
-                layout.Cards[pair.Key].transform.localPosition = new Vector3(index++ * .012f, 0, 0);
+        fanOrder.Clear();
+        foreach (var pair in remoteHands) if (states[pair.Key].Actor == actor) fanOrder.Add(pair.Key);
+        foreach (var pair in packAnchors) if (packHolders.TryGetValue(pair.Key, out var holder) && holder == actor) fanOrder.Add(pair.Key);
+        fanOrder.Sort(ComparePickupOrder);
+        for (int i = 0; i < fanOrder.Count; i++)
+        {
+            var id = fanOrder[i];
+            var anchor = remoteHands.TryGetValue(id, out var cardAnchor) ? cardAnchor : packAnchors[id];
+            anchor.SetFanSlot(i, fanOrder.Count);
+        }
+    }
+
+    int ComparePickupOrder(Guid a, Guid b)
+    {
+        int byTime = states[a].Revision.CompareTo(states[b].Revision);
+        return byTime != 0 ? byTime : a.CompareTo(b);
     }
 
     bool IsMember(ulong id)

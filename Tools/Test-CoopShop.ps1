@@ -6,11 +6,12 @@ Runs shop regressions in isolated, muted Windows players. Build the player with 
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('store','gallery','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa')]
-    [string[]]$Cases = @('store','gallery','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa')
+    [ValidateSet('store','gallery','legacy','hands','render-tour','endurance','finish-shop','upper-shop','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa')]
+    [string[]]$Cases = @('store','gallery','legacy','upper-shop','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa'),
+    [string]$PlayerPath = (Join-Path $env:TEMP 'TCGCoopShopQA/player/CoopShopQA.exe')
 )
 $ErrorActionPreference = 'Stop'
-$player = Get-Item -LiteralPath (Join-Path $env:TEMP 'TCGCoopShopQA/player/CoopShopQA.exe')
+$player = Get-Item -LiteralPath $PlayerPath
 $launcher = Join-Path $PSScriptRoot 'Start-MutedUnityQA.ps1'
 $guard = Join-Path $player.DirectoryName 'MutedUnityQA.exe'
 $results = Join-Path (Split-Path $PSScriptRoot) 'Library/CoopShopQA'
@@ -18,10 +19,11 @@ $run = Join-Path $results ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::
 $null = [IO.Directory]::CreateDirectory($run)
 
 function Start-Peer($number, $scenario, $folder) {
-    $arguments = @('-force-d3d11', '-screen-width', '800', '-screen-height', '450',
+    $width, $height = if ($scenario -in @('endurance','hands')) { 1280, 720 } else { 800, 450 }
+    $arguments = @('-force-d3d11', '-screen-width', "$width", '-screen-height', "$height",
         '-coop-qa-case', $scenario, '-coop-qa-dir', $folder, '-coop-qa-peer', "$number",
         '-logFile', (Join-Path $folder "$scenario-$number.log"))
-    if ($scenario -eq 'full-shop') { $arguments += '-nographics' }
+    if ($scenario -in @('full-shop','upper-shop')) { $arguments += '-nographics' }
     & $launcher -QAPlayer $player.FullName -ProofDirectory $folder -PlayerArguments $arguments -PassThru
 }
 
@@ -51,19 +53,23 @@ $failed = @()
 foreach ($scenario in ($Cases | Select-Object -Unique)) {
     $folder = [IO.Directory]::CreateDirectory((Join-Path $run $scenario)).FullName
     $processes = @()
-    $singlePlayerTest = $scenario -in @('store','gallery')
+    $singlePlayerTest = $scenario -in @('store','gallery','legacy','hands','render-tour','endurance','finish-shop')
     $numbers = if ($singlePlayerTest) { 1 } else { 1..4 }
     $saveLock = $null
     $ownsSaveLock = $false
     try {
-        if ($singlePlayerTest) {
+        # Only these two scenarios enter single player and touch its shared QA save slot.
+        if ($scenario -in @('store','gallery')) {
             $saveLock = [Threading.Mutex]::new($false, 'Local\OddForge-CoopShopQA-Store')
             try { $ownsSaveLock = $saveLock.WaitOne(0) }
             catch [Threading.AbandonedMutexException] { $ownsSaveLock = $true }
             if (!$ownsSaveLock) { throw 'Another shop test is using the isolated solo save.' }
         }
+        if ($scenario -eq 'legacy') {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'tests/fixtures/pre-gallery-room-v2.json') -Destination (Join-Path $folder 'legacy.json')
+        }
         foreach ($number in $numbers) { $processes += Start-Peer $number $scenario $folder }
-        $seconds = if ($scenario -eq 'store') { 1800 } elseif ($scenario -eq 'full-shop') { 600 } else { 240 }
+        $seconds = if ($scenario -eq 'finish-shop') { 7350 } elseif ($scenario -eq 'endurance') { 3850 } elseif ($scenario -eq 'render-tour') { 480 } elseif ($scenario -eq 'store') { 1800 } elseif ($scenario -in @('full-shop','upper-shop')) { 600 } else { 240 }
         $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
         $terminated = $false
         while (@($processes | Where-Object { !$_.HasExited }).Count -gt 0) {

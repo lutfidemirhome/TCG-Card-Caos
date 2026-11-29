@@ -24,6 +24,7 @@ public sealed class ShopDogArea : MonoBehaviour
     [SerializeField] Collider[] additionalWalkableSurfaces;
     [SerializeField] float groundHeight = 0.06f;
     [SerializeField] float upstairsHeight = 4.304f;
+    [SerializeField] float[] additionalFloorHeights = Array.Empty<float>();
 
     readonly List<NavMeshBuildSource> _sources = new List<NavMeshBuildSource>(256);
     readonly List<Vector3> _destinations = new List<Vector3>(32);
@@ -82,8 +83,9 @@ public sealed class ShopDogArea : MonoBehaviour
         float t = (Time.unscaledTime - receivedAt) * 10f;
         _dog.transform.SetPositionAndRotation(Vector3.Lerp(fromPosition, toPosition, t), Quaternion.Slerp(fromRotation, toRotation, t));
     }
-    bool _visitUpper, _localVisitComplete, _hasGround, _hasUpper;
-    bool _selectedTransfer, _selectedUpper, _hasSelectedDestination;
+    readonly List<float> _reachableFloors = new List<float>(4);
+    int _visitFloor, _selectedFloor;
+    bool _localVisitComplete, _selectedTransfer, _hasSelectedDestination;
     Vector3 _selectedDestination;
 
     public bool IsReady { get; private set; }
@@ -91,6 +93,7 @@ public sealed class ShopDogArea : MonoBehaviour
     public Bounds NavigationBounds => navigationBounds;
     public Vector3 SpawnPoint => spawnPoint;
     public IReadOnlyList<Vector3> RoamingPoints => roamingPoints;
+    internal IReadOnlyList<Vector3> ReachablePatrolPoints => _destinations;
 
     void OnEnable()
     {
@@ -214,7 +217,6 @@ public sealed class ShopDogArea : MonoBehaviour
             yield break;
         }
 
-        int upperPoints = 0;
         for (int i = 0; i < roamingPoints.Length; i++)
         {
             if (TrySampleFloor(roamingPoints[i], 0.8f, out Vector3 point)
@@ -222,9 +224,10 @@ public sealed class ShopDogArea : MonoBehaviour
                 && _path.status == NavMeshPathStatus.PathComplete)
             {
                 _destinations.Add(point);
-                if (Mathf.Abs(point.y - upstairsHeight) < 0.2f) upperPoints++;
+                float height = FloorBelow(point.y);
+                if (!_reachableFloors.Contains(height)) _reachableFloors.Add(height);
             }
-            // Validate the two-floor routes once, without bunching the searches
+            // Validate routes from the entrance once, without bunching the searches
             // into a single gameplay frame. Never jump across disconnected floors.
             if ((i & 3) == 3) yield return null;
         }
@@ -235,12 +238,11 @@ public sealed class ShopDogArea : MonoBehaviour
             ReleaseNavigation();
             yield break;
         }
-        if (upperPoints == 0)
+        if (!_reachableFloors.Contains(upstairsHeight))
             Debug.LogWarning("[Shop Dog] Üst kata kesintisiz merdiven rotası bulunamadı. Köpek erişilebilir alt katta kalacak.", this);
 
-        _hasUpper = upperPoints > 0;
-        _hasGround = upperPoints < _destinations.Count;
-        _visitUpper = IsUpperFloor(start);
+        _reachableFloors.Sort();
+        _visitFloor = Mathf.Max(0, _reachableFloors.IndexOf(FloorBelow(start.y)));
         _localVisitComplete = false;
 
         _dog.transform.SetPositionAndRotation(start, Quaternion.identity);
@@ -392,7 +394,7 @@ public sealed class ShopDogArea : MonoBehaviour
 
     public bool TryApproach(Vector3 target, float radius, out Vector3 point)
     {
-        target.y = target.y >= upstairsHeight - .35f ? upstairsHeight : groundHeight;
+        target.y = FloorBelow(target.y);
         return TrySampleFloor(target, radius, out point);
     }
 
@@ -401,15 +403,18 @@ public sealed class ShopDogArea : MonoBehaviour
         result = default;
         if (!NavMesh.SamplePosition(point, out NavMeshHit hit, radius, _filter)
             || !navigationBounds.Contains(hit.position) || Mathf.Abs(hit.position.y - point.y) > 0.2f) return false;
-        if (Mathf.Abs(hit.position.y - groundHeight) > 0.2f
-            && Mathf.Abs(hit.position.y - upstairsHeight) > 0.2f) return false;
+        if (Mathf.Abs(hit.position.y - FloorBelow(point.y)) > .2f) return false;
         result = hit.position;
         return true;
     }
 
-    bool IsUpperFloor(Vector3 position)
+    // A shelf or held item may be above its deck. Prefer the highest floor below it.
+    internal float FloorBelow(float y)
     {
-        return Mathf.Abs(position.y - upstairsHeight) < Mathf.Abs(position.y - groundHeight);
+        float height = y >= upstairsHeight - .35f ? upstairsHeight : groundHeight;
+        foreach (float upper in additionalFloorHeights)
+            if (upper > height && y >= upper - .35f) height = upper;
+        return height;
     }
 
     public bool TryFindRoute(Vector3 from, out NavMeshPath route, out bool changesFloor)
@@ -418,15 +423,14 @@ public sealed class ShopDogArea : MonoBehaviour
         changesFloor = false;
         _hasSelectedDestination = false;
         if (!IsReady || _destinations.Count == 0) return false;
-        // One local excursion, then transfer to the opposite floor. A floor with
+        // One local excursion, then transfer to the next reachable floor. A floor with
         // more authored points must not get more visits. Failed trips don't count.
-        bool canChangeFloor = _hasUpper && _hasGround;
-        if (canChangeFloor && !_localVisitComplete && IsUpperFloor(from) == _visitUpper
-            && Mathf.Abs(from.y - (_visitUpper ? upstairsHeight : groundHeight)) < 0.2f)
+        bool canChangeFloor = _reachableFloors.Count > 1;
+        if (canChangeFloor && !_localVisitComplete && Mathf.Abs(from.y - _reachableFloors[_visitFloor]) < .2f)
         {
             bool hasLocalExcursion = false;
             foreach (Vector3 point in _destinations)
-                if (IsUpperFloor(point) == _visitUpper && (point - from).sqrMagnitude >= 4f)
+                if (FloorBelow(point.y) == _reachableFloors[_visitFloor] && (point - from).sqrMagnitude >= 4f)
                 {
                     hasLocalExcursion = true;
                     break;
@@ -435,7 +439,7 @@ public sealed class ShopDogArea : MonoBehaviour
             // wait forever for a second local point after an authoring change.
             if (!hasLocalExcursion) _localVisitComplete = true;
         }
-        bool targetUpper = _localVisitComplete && canChangeFloor ? !_visitUpper : _visitUpper;
+        int targetFloor = _localVisitComplete && canChangeFloor ? (_visitFloor + 1) % _reachableFloors.Count : _visitFloor;
         int pathQueries = 0;
         int offset = _random.Next(_destinations.Count);
         // Prefer enough space for an actual run; short routes remain a fallback.
@@ -443,7 +447,7 @@ public sealed class ShopDogArea : MonoBehaviour
         for (int i = 0; i < _destinations.Count && pathQueries < 3; i++)
         {
             Vector3 candidate = _destinations[(offset + i) % _destinations.Count];
-            if (IsUpperFloor(candidate) != targetUpper) continue;
+            if (FloorBelow(candidate.y) != _reachableFloors[targetFloor]) continue;
             float distanceSquared = (candidate - from).sqrMagnitude;
             if (distanceSquared < 4f || (pass == 0 ? distanceSquared < 16f : distanceSquared >= 16f)) continue;
             bool otherFloor = Mathf.Abs(candidate.y - from.y) > 1f;
@@ -451,11 +455,10 @@ public sealed class ShopDogArea : MonoBehaviour
             if (!NavMesh.CalculatePath(from, candidate, _filter, _path)
                 || _path.status != NavMeshPathStatus.PathComplete) continue;
             route = _path;
-            changesFloor = otherFloor || (Mathf.Abs(from.y - groundHeight) > 0.2f
-                && Mathf.Abs(from.y - upstairsHeight) > 0.2f);
+            changesFloor = otherFloor || !IsAtFloorHeight(from, .2f);
             _selectedDestination = candidate;
-            _selectedUpper = targetUpper;
-            _selectedTransfer = targetUpper != _visitUpper;
+            _selectedFloor = targetFloor;
+            _selectedTransfer = targetFloor != _visitFloor;
             _hasSelectedDestination = true;
             return true;
         }
@@ -468,7 +471,7 @@ public sealed class ShopDogArea : MonoBehaviour
         _hasSelectedDestination = false;
         if (_selectedTransfer)
         {
-            _visitUpper = _selectedUpper;
+            _visitFloor = _selectedFloor;
             _localVisitComplete = false;
         }
         else
@@ -479,8 +482,7 @@ public sealed class ShopDogArea : MonoBehaviour
 
     public bool IsAtFloorHeight(Vector3 position, float tolerance)
     {
-        return IsReady && (Mathf.Abs(position.y - groundHeight) <= tolerance
-            || Mathf.Abs(position.y - upstairsHeight) <= tolerance);
+        return IsReady && Mathf.Abs(position.y - FloorBelow(position.y)) <= tolerance;
     }
 
     void OnDisable()
@@ -502,6 +504,7 @@ public sealed class ShopDogArea : MonoBehaviour
         _dogAnimation = null;
         _hasSelectedDestination = false;
         ReleaseNavigation();
+        _reachableFloors.Clear();
         _destinations.Clear();
         _sources.Clear();
         _started = false;

@@ -283,8 +283,9 @@ public class CoopShopCardTests
         }
     }
 
-    [Test]
-    public void DepartingPlayerDropsKeyAndLatestUnlockSurvivesAnInFlightCheckpoint()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void DepartingPlayerDropsKeyAndLatestUnlockSurvivesAnInFlightCheckpoint(bool leaveOnFourthFloor)
     {
         string path = System.IO.Path.Combine(Application.temporaryCachePath, Guid.NewGuid() + ".json");
         var keyObject = new GameObject("Shared key");
@@ -302,22 +303,45 @@ public class CoopShopCardTests
             var take = delivered.Single(m => m.Action == CoopCardAction.TakeKey);
             session.Dispose();
             var members = new List<ulong> { Host, Guest };
-            session = new CoopShopCards(Host, Host, members, (_, m) => delivered.Add(m), _ => root.transform);
+            var guest = new GameObject("Guest avatar");
+            guest.transform.SetParent(root.transform, false);
+            var hostBody = new GameObject("Host avatar").transform;
+            hostBody.SetParent(root.transform, false);
+            session = new CoopShopCards(Host, Host, members, (_, m) => delivered.Add(m),
+                actor => actor == Host ? hostBody : guest ? guest.transform : null);
             Assert.That(session.UseCheckpoint(path, false), Is.True);
             session.Receive(Guest, take);
             Assert.That(keyObject.GetComponent<Collider>().enabled, Is.False);
             Assert.That(session.RequestKeyPickup(key) || session.RequestKeyUse(chest), Is.False);
+            var landing = new Vector3(-8.1f, 12.792f, 1.45f);
+            if (leaveOnFourthFloor)
+            {
+                var floor = new GameObject("Fourth floor landing").AddComponent<BoxCollider>();
+                floor.transform.SetParent(root.transform, false);
+                floor.size = new Vector3(4f, .2f, 4f);
+                floor.transform.position = landing - Vector3.up * .1f;
+                guest.transform.position = landing + Vector3.up * .12f;
+                Physics.SyncTransforms();
+            }
             session.Tick();
             members.Remove(Guest);
+            UnityEngine.Object.DestroyImmediate(guest);
             session.Tick();
             Assert.That(keyObject.GetComponent<Collider>().enabled, Is.True);
+            if (leaveOnFourthFloor)
+            {
+                var drop = landing + Vector3.forward * .65f + Vector3.up * .01f;
+                Assert.That(Vector3.Distance(key.transform.position, drop), Is.LessThan(.03f));
+                Assert.That(session.RequestKeyPickup(key), Is.False, "host is still downstairs");
+                hostBody.position = landing;
+            }
             Assert.That(session.RequestKeyPickup(key), Is.True);
             Assert.That(session.RequestKeyDrop(key), Is.True);
             Assert.That(hand.SelectedHeldKey, Is.Null);
             Assert.That(session.RequestKeyPickup(key), Is.True);
             chestObject.transform.position = Vector3.forward * 100f;
             Assert.That(session.RequestKeyUse(chest), Is.False);
-            chestObject.transform.position = root.transform.position;
+            chestObject.transform.position = hostBody.position;
             Assert.That(session.RequestKeyUse(chest), Is.True);
             Assert.That(MinorSkillProgress.IsUnlocked(0) && !MinorSkillProgress.HasKey(0), Is.True);
             session.Dispose();
@@ -382,6 +406,11 @@ public class CoopShopCardTests
         Assert.That(delivered.Last().Action, Is.EqualTo(CoopCardAction.Denied));
         Assert.That(slot.OccupiedCard, Is.SameAs(first));
         Assert.That(second.IsInHand, Is.True);
+        delivered.Clear();
+        session.Receive(Guest, new CoopCardMessage { Action = CoopCardAction.Sync, Request = 3 });
+        session.Tick();
+        Assert.That(delivered.Any(m => m.Card == Id(second) && m.Action == CoopCardAction.Held && m.Actor == Guest), Is.True);
+        Assert.That(delivered.Any(m => m.Card == Id(first) && m.Action == CoopCardAction.OnShelf && m.Slot == shelf.Slot), Is.True);
     }
 
 #if UNITY_EDITOR || TCG_COOP_SIMULATION
@@ -819,8 +848,9 @@ public class CoopShopCardTests
             if (collected)
             {
                 CollectionAssert.AreEquivalent(ids, products.Select(Id).ToArray());
-                Assert.That(products.All(c => c.IsHeld && c.GetComponentInParent<CoopHeldAnchor>()), Is.True,
-                    "The observer must see the new cards at the opener's grip immediately");
+                Assert.That(products.All(c => c.IsInHand && c.IsFlyingToHand &&
+                    Vector3.Distance(c.transform.position, root.transform.position) < 1.8f), Is.True,
+                    "The five committed products start visibly at the remote hand before the opener disconnects");
                 Assert.That(hand.Count, Is.Zero);
             }
             roster.Remove(Guest);
@@ -1226,6 +1256,25 @@ public class CoopShopCardTests
         Assert.That(SteamSkillAchievements.CrossedGoals(9, false, 11, true), Is.EqualTo((3UL << ten) | finish));
         Assert.That(SteamSkillAchievements.CrossedGoals(10, false, 11, false), Is.EqualTo(1UL << (ten + 1)));
         Assert.That(SteamSkillAchievements.CrossedGoals(11, true, 11, true), Is.Zero);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void FinalProgressReplayHonorsWhichSideOfTheLastPlacementGuestJoined(bool joinedAfterFinish)
+    {
+        StartSession(Guest);
+        const BindingFlags fields = BindingFlags.NonPublic | BindingFlags.Instance;
+        var stream = (Guid)typeof(CoopShopCards).GetField("stream", fields).GetValue(session);
+        var seen = typeof(CoopShopCards).GetField("observedGoals", fields);
+        var progress = new CoopCardMessage { Action = CoopCardAction.Progress, Card = stream,
+            Request = 10, SkillRun = 10, PhysicalPose = (byte)(joinedAfterFinish ? 7 : 4) };
+        session.Receive(Host, progress);
+        Assert.That((ulong)seen.GetValue(session), Is.Zero);
+        progress.PhysicalPose |= 1;
+        session.Receive(Host, progress);
+        session.Receive(Host, progress);
+        ulong expected = joinedAfterFinish ? 0UL : 1UL << SteamSkillAchievements.MilestoneCount;
+        Assert.That((ulong)seen.GetValue(session), Is.EqualTo(expected));
     }
 
     [TestCase(1)]

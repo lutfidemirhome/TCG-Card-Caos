@@ -204,8 +204,8 @@ public sealed partial class CoopShopCards
         {
             if (IsKeyState(m.Action))
             {
-                var owner = m.Action == CoopCardAction.KeyHeld ? playerBody(m.Actor) : null;
-                data.items.Add(new Item { id = m.Card.ToString("N"), position = owner ? FloorBy(owner) : m.Position,
+                var position = m.Action == CoopCardAction.KeyHeld ? DropPosition(m.Actor, m.Position) : m.Position;
+                data.items.Add(new Item { id = m.Card.ToString("N"), position = position,
                     rotation = keys[m.Card].AuthoredRotation, keyUsed = m.Action == CoopCardAction.KeyUsed });
                 continue;
             }
@@ -217,8 +217,7 @@ public sealed partial class CoopShopCards
             Quaternion q = t ? t.rotation : m.Rotation;
             if (m.Action == CoopCardAction.Held || m.Action == CoopCardAction.PackClaimed)
             {
-                var body = playerBody(m.Actor);
-                if (body) p = FloorBy(body);
+                p = DropPosition(m.Actor, p);
                 q = Quaternion.identity;
             }
             var physics = m.PhysicalPose == 0 ? null : ThrownPhysicsSaveState.Capture(pack ? pack.PhysicsBody : card ? card.PhysicsBody : null);

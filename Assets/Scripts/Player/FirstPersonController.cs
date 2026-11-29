@@ -81,6 +81,15 @@ public class FirstPersonController : MonoBehaviour
 
     static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
+    public void ApplyCoopContact(Vector3 position)
+    {
+        if (!CoopSession.InShop) return;
+        bool enabledBefore = _controller.enabled;
+        _controller.enabled = false;
+        transform.position = position;
+        _controller.enabled = enabledBefore;
+    }
+
     void Awake()
     {
         _controller = GetComponent<CharacterController>();
@@ -91,7 +100,11 @@ public class FirstPersonController : MonoBehaviour
         if (worldCardLayer >= 0)
             _controller.excludeLayers |= 1 << worldCardLayer;
         if (CoopSession.InShop)
-            CoopActorCollision.ConfigureBody(_controller);
+        {
+            CoopActorCollision.ConfigurePlayer(_controller);
+            if (CoopSession.Rooms is ICoopRoomControls room)
+                _controller.Move(transform.TransformDirection(CoopActorCollision.EntranceOffset(room)));
+        }
 
         if (cameraTransform == null && Camera.main != null)
             cameraTransform = Camera.main.transform;
