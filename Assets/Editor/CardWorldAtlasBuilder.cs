@@ -34,7 +34,11 @@ public static class CardWorldAtlasBuilder
             {
                 var hash = new Hash128();
                 for (int i = page * PerPage; i < Mathf.Min((page + 1) * PerPage, definitions.Length); i++)
-                    hash.Append(AssetDatabase.GetAssetDependencyHash(AssetDatabase.GetAssetPath(definitions[i])).ToString());
+                {
+                    var definition = definitions[i];
+                    hash.Append(AssetDatabase.GetAssetDependencyHash(AssetDatabase.GetAssetPath(definition)).ToString());
+                    hash.Append(AssetDatabase.GetAssetDependencyHash(AssetDatabase.GetAssetPath(definition.FrontTexture)).ToString());
+                }
                 signatures[page] = hash.ToString();
             }
             if (catalog && catalog.sourceSignatures != null && signatures.SequenceEqual(catalog.sourceSignatures)
