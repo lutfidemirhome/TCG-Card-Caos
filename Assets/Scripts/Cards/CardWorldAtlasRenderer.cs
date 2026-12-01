@@ -25,6 +25,9 @@ public sealed class CardWorldAtlasRenderer : MonoBehaviour
     static bool _unavailable;
     CardWorldAtlas _catalog, _gallery;
     Camera _camera;
+    int _loadingViewFrame = -1;
+    Vector3 _loadingPosition, _loadingForward;
+    float _loadingDetailDistance, _loadingResolution;
     readonly Dictionary<WorldCard, Tracked> _byCard = new(6000);
     readonly List<Tracked> _cards = new(6000);
     readonly Dictionary<(Material, Texture, Color, Vector2, Vector2, float), Material> _materials = new();
@@ -92,7 +95,22 @@ public sealed class CardWorldAtlasRenderer : MonoBehaviour
         }
         entry.atlas = material;
         if (!_camera) _camera = Camera.main;
-        if (_camera && isActiveAndEnabled)
+        if (!_camera || !isActiveAndEnabled) return;
+        if (CardInstancedRenderManager.Instance?.CoopLoadingFrontTemplate != null)
+        {
+            // All cards in a loading slice use the same player's view. Read FOV,
+            // resolution and pose again when registration resumes on the next frame.
+            if (_loadingViewFrame != Time.frameCount)
+            {
+                _loadingViewFrame = Time.frameCount;
+                _loadingPosition = _camera.transform.position;
+                _loadingForward = _camera.transform.forward;
+                _loadingDetailDistance = DetailDistance();
+                _loadingResolution = ResolutionScale();
+            }
+            Refresh(entry, _loadingPosition, _loadingForward, _loadingDetailDistance, _loadingResolution);
+        }
+        else
             Refresh(entry, _camera.transform.position, _camera.transform.forward, DetailDistance(), ResolutionScale());
     }
 

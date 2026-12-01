@@ -415,7 +415,6 @@ public class CoopShopCardTests
         Assert.That(delivered.Any(m => m.Card == Id(first) && m.Action == CoopCardAction.OnShelf && m.Slot == shelf.Slot), Is.True);
     }
 
-#if UNITY_EDITOR || TCG_COOP_SIMULATION
     [Test]
     public void ReplayedOrRemovedPlacementCountsOnlyOnceForItsCurrentPlayer()
     {
@@ -443,20 +442,16 @@ public class CoopShopCardTests
     }
 
     [Test]
-    public void BotLeavesTheCardOnTheShelfIfAPlayerMovedItFirst()
+    public void GuestPickupSentBeforeAnotherPlayerShelvedTheCardIsDenied()
     {
         StartSession(Host);
-        var fetch = typeof(CoopShopCards).GetMethod("BotCanFetch", BindingFlags.NonPublic | BindingFlags.Instance);
-        var action = typeof(CoopShopCards).GetMethod("BotAction", BindingFlags.NonPublic | BindingFlags.Instance);
         Guid id = Id(first);
-        Assert.That(fetch.Invoke(session, new object[] { id }), Is.EqualTo(true));
         Assert.That(hand.TryPickup(first), Is.True);
         Assert.That(session.RequestShelf(first, slot), Is.True);
-        Assert.That(fetch.Invoke(session, new object[] { id }), Is.EqualTo(false));
-        Assert.That(action.Invoke(session, new object[] { Guest, CoopCardAction.Take, id, Guid.Empty }), Is.EqualTo(false));
+        session.Receive(Guest, new CoopCardMessage { Action = CoopCardAction.Take, Card = id, Request = 1, Revision = 0 });
+        Assert.That(delivered.Last().Action, Is.EqualTo(CoopCardAction.Denied));
         Assert.That(slot.OccupiedCard, Is.SameAs(first));
     }
-#endif
 
     [Test]
     public void AClaimedPackCanOnlyBeReleasedByItsOpener()
@@ -1426,8 +1421,18 @@ public class CoopShopCardTests
             var packId = delivered.Last().Card;
             session.Dispose();
             StartSession(Host);
-            var method = typeof(CoopShopCards).GetMethod("BotAction", BindingFlags.Instance | BindingFlags.NonPublic);
-            bool Act(CoopCardAction action, Guid id) => (bool)method.Invoke(session, new object[] { Guest, action, id, Guid.Empty });
+            delivered.Clear();
+            session.Receive(Guest, new CoopCardMessage { Action = CoopCardAction.Sync });
+            uint request = 0;
+            bool Act(CoopCardAction action, Guid id)
+            {
+                uint version = delivered.LastOrDefault(m => m.Card == id && m.Action != CoopCardAction.Denied).Revision;
+                int before = delivered.Count;
+                session.Receive(Guest, new CoopCardMessage { Action = action, Card = id, Revision = version, Request = ++request });
+                session.Tick();
+                return delivered.Skip(before).Single(m => m.Card == id && (m.Action == CoopCardAction.Denied ||
+                    m.Action == CoopCardAction.Held || m.Action == CoopCardAction.Ground || m.Action == CoopCardAction.PackClaimed)).Action != CoopCardAction.Denied;
+            }
             for (int i = 0; i < 6; i++) Assert.That(Act(CoopCardAction.Take, Id(extra[i])), Is.True);
             Assert.That(Act(CoopCardAction.Take, packId), Is.True);
             Assert.That(Act(CoopCardAction.OpenPack, packId), Is.False);

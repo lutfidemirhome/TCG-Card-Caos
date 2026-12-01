@@ -15,8 +15,8 @@ public sealed class CoopLobbyPanel : MonoBehaviour
     string codeDraft = string.Empty;
     readonly List<CoopFriend> friends = new List<CoopFriend>();
     readonly HashSet<ulong> invitations = new HashSet<ulong>();
-    bool previousInteractable, preview, dirty;
-    bool creating, previewSetup, inviteOnly, previewLocked, wasPrompt;
+    bool previousInteractable, dirty;
+    bool creating, inviteOnly, wasPrompt;
     string formPassword = string.Empty;
     int page;
     bool wardrobe, confirmOverwrite;
@@ -121,7 +121,6 @@ public sealed class CoopLobbyPanel : MonoBehaviour
         }
         if (wardrobe) { wardrobe = false; MarkDirty(); return; }
         if (viewingFriends) { viewingFriends = false; page = 0; MarkDirty(); return; }
-        if (preview) { preview = false; MarkDirty(); return; }
         var rooms = CoopSession.Rooms;
         if (creating || rooms?.NeedsPassword == true)
         {
@@ -195,7 +194,7 @@ public sealed class CoopLobbyPanel : MonoBehaviour
         }
         heading.text = T(LocalizationKeys.CoopTitle);
         if (wardrobe) { DrawWardrobe(); return; }
-        if (preview || room?.InRoom == true)
+        if (room?.InRoom == true)
         {
             creating = browsing = false;
             codeDraft = formPassword = string.Empty;
@@ -230,7 +229,7 @@ public sealed class CoopLobbyPanel : MonoBehaviour
         {
             Button(T("coop.character"), 0, 263, 355, OpenWardrobe);
             bool canUse = online && !room.Busy;
-            Button(T(LocalizationKeys.CoopCreate), -190, 184, 355, () => OpenCreate(false), canUse);
+            Button(T(LocalizationKeys.CoopCreate), -190, 184, 355, OpenCreate, canUse);
             Button(T("coop.browse"), 190, 184, 355, () => { browsing = true; page = 0; room.Search(); MarkDirty(); }, canUse);
             var invites = room as ICoopRoomInvites;
             Text(contents, T("coop.room_code"), new Vector2(660, 50), new Vector2(0, 75), 34);
@@ -245,20 +244,9 @@ public sealed class CoopLobbyPanel : MonoBehaviour
             input.onSubmit.AddListener(_ => { if (join.IsInteractable()) invites.JoinByCode(codeDraft); });
             if (room is ICoopRoomControls c && c.CanReconnect)
                 Button(T("coop.reconnect"), 0, -171, 425, c.Reconnect, !room.Busy);
-#if UNITY_EDITOR
-            if (!online) Button(T(LocalizationKeys.CoopPreview), 0, -171, 455, () => OpenCreate(true));
-#endif
             if (!online) Note(LocalizationKeys.CoopOffline);
             else if (!string.IsNullOrEmpty(room.StatusKey)) Note(room.StatusKey);
         }
-#if UNITY_EDITOR || TCG_COOP_SIMULATION
-        if (!browsing)
-        {
-            Button(T(LocalizationKeys.CoopBack), -185, -306, 345, Back, backButton: true);
-            Button(T("coop.bot_shop"), 185, -306, 345, CoopBotShop.Begin, room?.Busy != true);
-            return;
-        }
-#endif
         Button(T(LocalizationKeys.CoopBack), 0, -306, 340, Back, backButton: true);
     }
 
@@ -266,9 +254,9 @@ public sealed class CoopLobbyPanel : MonoBehaviour
     {
         var controls = room as ICoopRoomControls;
         var invites = room as ICoopRoomInvites;
-        bool host = preview || room.IsHost;
-        int count = preview ? 1 : room.Members.Count;
-        if (!preview && host && controls != null && (confirmOverwrite || removeTarget != 0))
+        bool host = room.IsHost;
+        int count = room.Members.Count;
+        if (host && controls != null && (confirmOverwrite || removeTarget != 0))
         {
             int targetIndex = -1;
             for (int i = 0; i < controls.Players.Count; i++)
@@ -296,10 +284,10 @@ public sealed class CoopLobbyPanel : MonoBehaviour
             }
             removeTarget = 0;
         }
-        string access = T((preview ? inviteOnly : room.IsPrivate) ? LocalizationKeys.CoopPrivate : LocalizationKeys.CoopPublic);
-        if (preview ? previewLocked : room.IsLocked) access += " · " + T(LocalizationKeys.CoopLocked);
+        string access = T(room.IsPrivate ? LocalizationKeys.CoopPrivate : LocalizationKeys.CoopPublic);
+        if (room.IsLocked) access += " · " + T(LocalizationKeys.CoopLocked);
         Text(contents, access + "   " + count + " / " + CoopSession.Capacity, new Vector2(750, 53), new Vector2(0, 245), 38);
-        string code = preview ? null : invites?.RoomCode;
+        string code = invites?.RoomCode;
         if (!string.IsNullOrEmpty(code))
         {
             Button(revealCode ? code : T("coop.show_code"), -110, 177, 475, () => { revealCode = !revealCode; MarkDirty(); });
@@ -307,11 +295,11 @@ public sealed class CoopLobbyPanel : MonoBehaviour
         }
         for (int i = 0; i < count; i++)
         {
-            string name = preview ? T(LocalizationKeys.CoopPreview) : room.Members[i];
-            bool ready = !preview && controls != null && controls.Ready(controls.Players[i]);
+            string name = room.Members[i];
+            bool ready = controls != null && controls.Ready(controls.Players[i]);
             if (ready) name += "  · " + T("coop.ready");
             float y = 107 - i * 45;
-            var portrait = !preview && controls != null && room is ICoopMemberPortraits profiles
+            var portrait = controls != null && room is ICoopMemberPortraits profiles
                 ? profiles.GetPortrait(controls.Players[i]) : null;
             if (portrait)
             {
@@ -321,7 +309,7 @@ public sealed class CoopLobbyPanel : MonoBehaviour
                 image.raycastTarget = false;
             }
             var label = Text(contents, name, new Vector2(550, 44), new Vector2(22, y), 33);
-            if (!preview && host && !ready && controls != null && controls.Players[i] != controls.LocalId)
+            if (host && !ready && controls != null && controls.Players[i] != controls.LocalId)
             {
                 ulong id = controls.Players[i];
                 var remove = Button(T("coop.remove"), 300, y, 145, () => { removeTarget = id; MarkDirty(); });
@@ -332,13 +320,13 @@ public sealed class CoopLobbyPanel : MonoBehaviour
             }
             if (ready) label.color = new Color(.56f, .94f, .62f);
         }
-        if (!preview && controls != null && (!host || controls.Ready(controls.LocalId)))
+        if (controls != null && (!host || controls.Ready(controls.LocalId)))
             Button(T(controls.Ready(controls.LocalId) ? "coop.unready" : "coop.ready"), 0, -88, 400, controls.ToggleReady);
         else if (host)
         {
-            bool canResume = !preview && controls?.CanResume == true;
+            bool canResume = controls?.CanResume == true;
             Button(T(canResume ? LocalizationKeys.CoopStart : "coop.ready"), canResume ? -196 : 0, -88, 370,
-                () => { if (preview) CoopSession.BeginShop(); else if (controls?.CanResume == true) { confirmOverwrite = true; MarkDirty(); } else room.StartShop(); });
+                () => { if (controls?.CanResume == true) { confirmOverwrite = true; MarkDirty(); } else room.StartShop(); });
             if (canResume)
             {
                 var date = CoopShopCards.LastSaveTime(controls.LocalId);
@@ -348,14 +336,13 @@ public sealed class CoopLobbyPanel : MonoBehaviour
                 Button(caption, 196, -88, 370, controls.ContinueShop);
             }
         }
-        if (!preview)
-            Button(T(LocalizationKeys.CoopInvite), 0, -166, 455, () =>
-            {
-                if (invites == null) room.Invite();
-                else { viewingFriends = true; page = 0; MarkDirty(); }
-            });
-        if (!string.IsNullOrEmpty(room?.StatusKey)) Note(room.StatusKey);
-        else if (!preview && controls?.Ready(controls.LocalId) == true) Note("coop.wait_ready");
+        Button(T(LocalizationKeys.CoopInvite), 0, -166, 455, () =>
+        {
+            if (invites == null) room.Invite();
+            else { viewingFriends = true; page = 0; MarkDirty(); }
+        });
+        if (!string.IsNullOrEmpty(room.StatusKey)) Note(room.StatusKey);
+        else if (controls?.Ready(controls.LocalId) == true) Note("coop.wait_ready");
         Button(T("coop.character"), 185, -306, 345, OpenWardrobe);
         Button(T(LocalizationKeys.CoopLeave), -185, -306, 345, Back, backButton: true);
     }
@@ -573,10 +560,9 @@ public sealed class CoopLobbyPanel : MonoBehaviour
         Button("›", 150, -182, 85, () => { page++; MarkDirty(); }, page < pages - 1);
     }
 
-    void OpenCreate(bool localPreview)
+    void OpenCreate()
     {
         creating = true;
-        previewSetup = localPreview;
         inviteOnly = false;
         formPassword = string.Empty;
         MarkDirty();
@@ -585,7 +571,7 @@ public sealed class CoopLobbyPanel : MonoBehaviour
     void DrawRoomForm(ICoopRooms room, bool joining)
     {
         bool busy = room?.Busy == true;
-        bool available = room?.Online == true || (!joining && previewSetup);
+        bool available = room?.Online == true;
         Text(contents, T(joining ? LocalizationKeys.CoopLocked : LocalizationKeys.CoopCreate),
             new Vector2(750, 65), new Vector2(0, 224), 42);
         if (!joining)
@@ -602,19 +588,13 @@ public sealed class CoopLobbyPanel : MonoBehaviour
         var input = InputField(available && !busy, true);
         Action submit = () =>
         {
+            if (room?.Online != true || room.Busy) return;
             if (joining)
             {
                 if (!string.IsNullOrEmpty(formPassword)) room.SubmitPassword(formPassword);
                 return;
             }
-            if (previewSetup)
-            {
-                preview = true;
-                previewLocked = formPassword.Length > 0;
-                formPassword = string.Empty;
-                MarkDirty();
-            }
-            else room?.Host(inviteOnly, formPassword);
+            room.Host(inviteOnly, formPassword);
         };
         var confirm = Button(T(joining ? LocalizationKeys.CoopJoin : LocalizationKeys.CoopCreate),
             0, -155, 380, submit, available && !busy && (!joining || formPassword.Length > 0));

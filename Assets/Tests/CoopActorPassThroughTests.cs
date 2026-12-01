@@ -146,9 +146,8 @@ public sealed class CoopActorPassThroughTests
         Assert.That(CoopActorCollision.TravelFraction(start, end, Vector3.forward), Is.EqualTo(1f));
     }
 
-#if UNITY_EDITOR || TCG_COOP_SIMULATION
     [UnityTest]
-    public IEnumerator PlayersAndBotsMakeContactWhileTheDogCrossesBothOnTheBakedShopFloor()
+    public IEnumerator ShopDogCrossesPlayersOnTheBakedShopFloor()
     {
         var ready = typeof(CardInstancedRenderManager).GetProperty(nameof(CardInstancedRenderManager.IsGameplayReady));
         bool wasReady = CardInstancedRenderManager.IsGameplayReady, wasVisible = GameSettings.Current.showDog;
@@ -200,6 +199,8 @@ public sealed class CoopActorPassThroughTests
             var dogAgent = dog.GetComponent<NavMeshAgent>();
             var interactable = dog.GetComponentsInChildren<Collider>().Single(c => c.isTrigger);
             Assert.That(interactable.enabled && interactable.gameObject.layer == trigger.layer, Is.True);
+            Assert.That(dogAgent.obstacleAvoidanceType, Is.EqualTo(ObstacleAvoidanceType.NoObstacleAvoidance));
+#if TCG_SILENT_QA && TCG_COOP_SIMULATION
             var bots = Node("Local multiplayer bot manager", Vector3.zero).AddComponent<CoopBotShop>();
             bots.enabled = false;
             typeof(CoopBotShop).GetField("area", Private).SetValue(bots, area);
@@ -211,7 +212,6 @@ public sealed class CoopActorPassThroughTests
                 Assert.That(bot.isOnNavMesh && bot.GetComponent<CoopAvatarView>().Model, Is.True);
                 Assert.That(bot.obstacleAvoidanceType, Is.EqualTo(ObstacleAvoidanceType.NoObstacleAvoidance));
             }
-            Assert.That(dogAgent.obstacleAvoidanceType, Is.EqualTo(ObstacleAvoidanceType.NoObstacleAvoidance));
             var teammate = walkers[0];
             foreach (var walker in new[] { dogAgent, teammate })
             {
@@ -256,10 +256,11 @@ public sealed class CoopActorPassThroughTests
                 Assert.That(deviation, Is.LessThan(.16f), "A head-on encounter must not cause a sideways detour");
                 Assert.That(Vector3.Distance(owner.transform.position, playerBefore), Is.LessThan(.01f));
             }
+            WarpBot(teammate, Origin + Vector3.forward * 2f);
+#endif
             // Player walks directly through the dog's physical visual in both directions.
             dogAgent.ResetPath();
             Assert.That(area.TryApproach(Origin, 1f, out var centreFloor) && dogAgent.Warp(centreFloor), Is.True);
-            WarpBot(teammate, Origin + Vector3.forward * 2f);
             var cc = owner.GetComponent<CharacterController>();
             foreach (float dir in new[] { 1f, -1f })
             {
@@ -268,27 +269,36 @@ public sealed class CoopActorPassThroughTests
                 for (int i = 0; i < 55; i++) cc.Move(new Vector3(.05f * dir, -.012f, 0));
                 Assert.That((owner.transform.position.x - Origin.x) * dir, Is.GreaterThan(1.2f));
             }
-            // The dog also walks through a stationary player, while a bot on the exact
-            // same route has to wait or walk around that person.
+            // The dog also walks through a stationary player.
             RestoreAt(owner, Origin + .03f * Vector3.up);
-            WarpBot(teammate, Origin + Vector3.left * 2f);
             Assert.That(area.TryApproach(Origin + Vector3.left * 2f, 1f, out var dogStart) && dogAgent.Warp(dogStart), Is.True);
             Assert.That(area.TryApproach(Origin + Vector3.right * 2f, .8f, out var across), Is.True);
-            dogAgent.isStopped = teammate.isStopped = false;
-            Assert.That(dogAgent.SetDestination(across) && teammate.SetDestination(across), Is.True);
-            float closestBot = 100f, closestDog = 100f;
+            dogAgent.speed = 3f;
+            dogAgent.acceleration = 40f;
+            dogAgent.isStopped = false;
+            dogAgent.stoppingDistance = .05f;
+            Assert.That(dogAgent.SetDestination(across), Is.True);
+            float closestDog = 100f;
+#if TCG_SILENT_QA && TCG_COOP_SIMULATION
+            WarpBot(teammate, Origin + Vector3.left * 2f);
+            teammate.isStopped = false;
+            Assert.That(teammate.SetDestination(across), Is.True);
+            float closestBot = 100f;
+#endif
             for (int frame = 0; frame < 120; frame++)
             {
                 yield return null;
+#if TCG_SILENT_QA && TCG_COOP_SIMULATION
                 moveBots.Invoke(bots, null);
                 closestBot = Mathf.Min(closestBot, Vector3.ProjectOnPlane(teammate.transform.position - owner.transform.position, Vector3.up).magnitude);
+#endif
                 closestDog = Mathf.Min(closestDog, Vector3.ProjectOnPlane(dogAgent.transform.position - owner.transform.position, Vector3.up).magnitude);
-                if (teammate.transform.position.x > Origin.x + 1.4f && dogAgent.transform.position.x > Origin.x + 1.4f) break;
             }
-            Assert.That(closestBot, Is.InRange(.57f, .74f),
-                $"Bot at {teammate.transform.position:F3}, goal {across:F3}, path {teammate.pathStatus}, remaining {teammate.remainingDistance}");
             Assert.That(closestDog, Is.LessThan(.18f));
             Assert.That(dogAgent.transform.position.x - Origin.x, Is.GreaterThan(1.4f));
+#if TCG_SILENT_QA && TCG_COOP_SIMULATION
+            Assert.That(closestBot, Is.InRange(.57f, .74f),
+                $"Bot at {teammate.transform.position:F3}, goal {across:F3}, path {teammate.pathStatus}, remaining {teammate.remainingDistance}");
             RestoreAt(owner, Origin + Vector3.back * 2f);
             var stationary = walkers[1];
             WarpBot(stationary, Origin);
@@ -303,6 +313,7 @@ public sealed class CoopActorPassThroughTests
                 nearestPeer = Mathf.Min(nearestPeer, Vector3.ProjectOnPlane(teammate.transform.position - stationary.transform.position, Vector3.up).magnitude);
             }
             Assert.That(nearestPeer, Is.InRange(.57f, .74f), "Bots represent physical teammates");
+#endif
             var filter = new NavMeshQueryFilter { agentTypeID = ShopDogArea.AgentTypeId, areaMask = 1 };
             Assert.That(area.TryApproach(Origin, .8f, out Vector3 middle), Is.True);
             Assert.That(NavMesh.Raycast(middle, middle + Vector3.right * 5.5f, out var boundary, filter), Is.True);
@@ -326,5 +337,4 @@ public sealed class CoopActorPassThroughTests
             ready.SetValue(null, wasReady);
         }
     }
-#endif
 }

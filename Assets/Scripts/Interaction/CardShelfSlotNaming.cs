@@ -1,3 +1,5 @@
+using System;
+
 /// <summary>
 /// Parses slot object names created by the shelf authoring tools.
 /// Example: CardShelfSlot_3_7 → row 3, column 7, slot number 3 (customer left = 1).
@@ -19,15 +21,15 @@ public static class CardShelfSlotNaming
         if (string.IsNullOrWhiteSpace(objectName) || !objectName.StartsWith(Prefix))
             return false;
 
-        string suffix = objectName.Substring(Prefix.Length);
+        var suffix = objectName.AsSpan(Prefix.Length);
         int separator = suffix.IndexOf('_');
         if (separator <= 0 || separator >= suffix.Length - 1)
             return false;
 
-        if (!int.TryParse(suffix.Substring(0, separator), out rowIndex))
+        if (!int.TryParse(suffix.Slice(0, separator), out rowIndex))
             return false;
 
-        if (!int.TryParse(suffix.Substring(separator + 1), out columnIndex))
+        if (!int.TryParse(suffix.Slice(separator + 1), out columnIndex))
             return false;
 
         rowIndex = UnityEngine.Mathf.Max(0, rowIndex);
@@ -51,7 +53,7 @@ public static class CardShelfSlotNaming
         if (open < 0 || close <= open)
             return false;
 
-        if (!int.TryParse(levelObjectName.Substring(open + 1, close - open - 1), out rowIndex))
+        if (!int.TryParse(levelObjectName.AsSpan(open + 1, close - open - 1), out rowIndex))
             return false;
 
         rowIndex = UnityEngine.Mathf.Max(0, rowIndex);

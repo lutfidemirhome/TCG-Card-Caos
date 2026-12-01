@@ -145,16 +145,17 @@ public class GameSceneLoader : MonoBehaviour
         TutorialHintView.CaptureFromLoadedMenu();
 
         ThreadPriority previousPriority = Application.backgroundLoadingPriority;
-        // The loading overlay is already visible. Low throttles the whole scene import;
-        // use the normal loading budget and restore the caller's setting afterward.
-        Application.backgroundLoadingPriority = ThreadPriority.Normal;
+        // The four-floor shop is a foreground transition. Allow Unity more time
+        // to integrate its assets while the overlay is visible.
+        bool coopShop = CoopSession.InShop;
+        Application.backgroundLoadingPriority = coopShop ? ThreadPriority.High : ThreadPriority.Normal;
         bool sceneLoaded = false;
         // Defer before new scene OnEnable, not only in the later sceneLoaded callback.
         CardInstancedRenderManager.BeginBulkGroundLoad();
         try
         {
             bool reloadActiveGame = GameScenes.IsActiveGameScene();
-            string shopScene = CoopSession.InShop ? GameScenes.CoopShop : GameScenes.Game;
+            string shopScene = coopShop ? GameScenes.CoopShop : GameScenes.Game;
             AsyncOperation loadOperation = SceneManager.LoadSceneAsync(shopScene, LoadSceneMode.Single);
             if (loadOperation == null)
             {
@@ -166,7 +167,7 @@ public class GameSceneLoader : MonoBehaviour
             }
 
             // Reloading the scene you are already in deadlocks if activation is held at 0.9.
-            if (!reloadActiveGame)
+            if (!reloadActiveGame && !coopShop)
             {
                 loadOperation.allowSceneActivation = false;
                 while (loadOperation.progress < 0.9f)

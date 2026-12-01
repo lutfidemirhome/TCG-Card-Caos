@@ -186,17 +186,26 @@ public partial class CoopShopQaPlayer : MonoBehaviour
         var button = (Button)typeof(MainMenuView).GetField(field, PrivateInstance).GetValue(view);
         Check(button && button.gameObject.activeInHierarchy && button.IsInteractable(), "menu " + field);
         button.onClick.Invoke();
+        double shopLoadSeconds = 0;
         if (action == "coop")
         {
-            Button bots = null;
-            while (!bots)
+            var lobby = view.transform.Find("Co-op");
+            while (!lobby || !lobby.gameObject.activeInHierarchy)
             {
-                bots = FindObjectsByType<Button>().FirstOrDefault(b => b.IsInteractable() && b.GetComponentsInChildren<TMP_Text>().Any(t => t.text == Localization.Get("coop.bot_shop")));
-                if (!bots)
-                    yield return null;
+                yield return null;
+                lobby = view.transform.Find("Co-op");
             }
-
-            bots.onClick.Invoke();
+            if (CoopSession.Rooms?.Online != true)
+            {
+                var actions = lobby.GetComponentsInChildren<Button>().Where(b => b.IsInteractable()).Select(Caption).ToArray();
+                Check(actions.Length == 2 && actions.Contains(Localization.Get("coop.character")) &&
+                    actions.Contains(Localization.Get(LocalizationKeys.CoopBack)), "offline lobby offers character and back only");
+            }
+            double startedAt = Time.realtimeSinceStartupAsDouble;
+            CoopBotShop.Begin();
+            while (!GameScenes.IsActiveGameScene() || GameSceneLoader.IsLoading)
+                yield return null;
+            shopLoadSeconds = Time.realtimeSinceStartupAsDouble - startedAt;
         }
 
         while (!GameScenes.IsActiveGameScene() || GameSceneLoader.IsLoading || !CardInstancedRenderManager.IsGameplayReady || (action == "coop" && CoopShopCards.Active == null))
@@ -211,6 +220,8 @@ public partial class CoopShopQaPlayer : MonoBehaviour
 
         GamePause.SetPaused(false);
         entry = Time.realtimeSinceStartup - start;
+        if (action == "coop")
+            Record(FormattableString.Invariant($"co-op menu to interactive {entry:F3}s; test shop start to loading complete {shopLoadSeconds:F3}s"));
     }
 
     float entry;

@@ -153,12 +153,21 @@ public sealed class ShopDogArea : MonoBehaviour
             yield break;
         }
 
-        // Scene bootstrap and restored card transforms must finish first. Navigation
-        // is optional scenery and must never hold up the game's loading screen.
+        // A fresh co-op shop can bake its static geometry while cards are registered.
+        // A returning host first restores its checkpoint into the same authored scene.
+        bool bakeDuringLoad = CoopSession.IsFreshHostShop && GameSceneLoader.IsLoading && gameObject.scene.name == GameScenes.CoopShop;
         yield return null;
-        while (!CardInstancedRenderManager.IsGameplayReady || GameSceneLoader.IsLoading)
+        if (bakeDuringLoad)
+        {
+            // Bulk registration starts after the authored folders and minor skills are reset.
+            // Cards, packs, slots and actors are excluded by the navigation source filter.
+            while (CardInstancedRenderManager.DeferGroundRegistration) yield return null;
+        }
+        else
+        {
+            while (!CardInstancedRenderManager.IsGameplayReady || GameSceneLoader.IsLoading) yield return null;
             yield return null;
-        yield return null;
+        }
 
         NavMeshBuildSettings settings = NavMesh.GetSettingsByID(AgentTypeId);
         if (settings.agentTypeID != AgentTypeId)
@@ -208,6 +217,12 @@ public sealed class ShopDogArea : MonoBehaviour
         _build = NavMeshBuilder.UpdateNavMeshDataAsync(_data, settings, _sources, navigationBounds);
         while (!_build.isDone) yield return null;
         _build = null;
+        if (bakeDuringLoad)
+        {
+            // Publish the surface and enable navigation only after the loading overlay closes.
+            while (!CardInstancedRenderManager.IsGameplayReady || GameSceneLoader.IsLoading) yield return null;
+            yield return null;
+        }
         _instance = NavMesh.AddNavMeshData(_data);
         _filter = new NavMeshQueryFilter { agentTypeID = AgentTypeId, areaMask = 1 << 0 };
         _path = new NavMeshPath();

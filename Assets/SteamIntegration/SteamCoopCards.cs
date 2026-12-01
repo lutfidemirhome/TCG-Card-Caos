@@ -9,12 +9,15 @@ internal sealed class SteamCoopCards : IDisposable
 {
     const int Channel = 33;
     const int MotionChannel = 34;
+    const int SnapshotReceiveLimit = 64;
+    const double SnapshotReceiveSeconds = .002;
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
     struct Packet { public ulong Room; public CoopCardMessage Message; }
 
     static readonly int PacketSize = Marshal.SizeOf<Packet>();
     readonly IntPtr outgoing = Marshal.AllocHGlobal(PacketSize);
     readonly IntPtr[] incoming = new IntPtr[24];
+    readonly IntPtr[] snapshotIncoming = new IntPtr[8];
     readonly ulong room, local, host;
     readonly List<ulong> peers;
     readonly CoopShopCards card;
@@ -39,13 +42,25 @@ internal sealed class SteamCoopCards : IDisposable
 
     void Receive(int channel)
     {
-        int count = SteamNetworkingMessages.ReceiveMessagesOnChannel(channel, incoming, incoming.Length);
-        for (int i = 0; i < count; i++)
+        double deadline = channel == Channel && local != host
+            ? Time.realtimeSinceStartupAsDouble + SnapshotReceiveSeconds : 0;
+        bool moreSnapshot = ReceiveBatch(channel, incoming);
+        // Drain additional reliable snapshot packets in small groups: every native message
+        // returned by Steam must be released, even when presentation uses the remaining time.
+        for (int read = incoming.Length; moreSnapshot && read + snapshotIncoming.Length <= SnapshotReceiveLimit &&
+            Time.realtimeSinceStartupAsDouble < deadline; read += snapshotIncoming.Length)
+            moreSnapshot = ReceiveBatch(channel, snapshotIncoming);
+    }
+
+    bool ReceiveBatch(int channel, IntPtr[] buffer)
+    {
+        bool sawSnapshot = false;
+        int count = SteamNetworkingMessages.ReceiveMessagesOnChannel(channel, buffer, buffer.Length);
+        try
         {
-            IntPtr ptr = incoming[i];
-            try
+            for (int i = 0; i < count; i++)
             {
-                var message = SteamNetworkingMessage_t.FromIntPtr(ptr);
+                var message = SteamNetworkingMessage_t.FromIntPtr(buffer[i]);
                 ulong sender = message.m_identityPeer.GetSteamID64();
                 if (message.m_cbSize != PacketSize || sender == local || (local != host && sender != host) || !peers.Contains(sender)) continue;
                 var packet = Marshal.PtrToStructure<Packet>(message.m_pData);
@@ -53,10 +68,15 @@ internal sealed class SteamCoopCards : IDisposable
                 {
                     if (sender == host) lastHostPacket = Time.realtimeSinceStartup;
                     card.Receive(sender, packet.Message);
+                    sawSnapshot |= packet.Message.Snapshot != 0 || packet.Message.Action == CoopCardAction.SnapshotSkip;
                 }
             }
-            finally { SteamNetworkingMessage_t.Release(ptr); }
         }
+        finally
+        {
+            for (int i = 0; i < count; i++) SteamNetworkingMessage_t.Release(buffer[i]);
+        }
+        return sawSnapshot && count == buffer.Length;
     }
 
     static bool IsMotion(CoopCardAction action) => action == CoopCardAction.Motion || action == CoopCardAction.DogPose;

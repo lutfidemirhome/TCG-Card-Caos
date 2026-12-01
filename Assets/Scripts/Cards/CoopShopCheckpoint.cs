@@ -16,6 +16,10 @@ public sealed partial class CoopShopCards
         public bool physicalPose;
         public bool keyUsed;
         public ThrownPhysicsSaveState physics;
+        // Detached capture data. The writer orders and formats it for the existing save format.
+        [NonSerialized] public uint revision;
+        [NonSerialized] public Guid cardId;
+        [NonSerialized] public Guid? slotId;
     }
     string checkpointPath;
     uint savedRevision;
@@ -167,7 +171,17 @@ public sealed partial class CoopShopCards
 
     static string WriteCheckpoint(string path, Checkpoint data, bool preserveBackup)
     {
-        try { return SaveFileIO.TryWriteAtomic(path, JsonUtility.ToJson(data), out var error, preserveBackup) ? null : error; }
+        try
+        {
+            // Shelf rows are claimed in placement order. Disk and backup restores use this same order.
+            data.items.Sort((a, b) => a.revision.CompareTo(b.revision));
+            foreach (var item in data.items)
+            {
+                item.id = item.cardId.ToString("N");
+                item.slot = item.slotId?.ToString("N");
+            }
+            return SaveFileIO.TryWriteAtomic(path, JsonUtility.ToJson(data), out var error, preserveBackup) ? null : error;
+        }
         catch (Exception ex) { return ex.Message; }
     }
 
@@ -183,11 +197,15 @@ public sealed partial class CoopShopCards
         return true;
     }
 
+#if TCG_SILENT_QA && TCG_COOP_SIMULATION && UNITY_STANDALONE_WIN && !UNITY_EDITOR
+    internal int QaCaptureCheckpoint() => CaptureCheckpoint(out _, out _).items.Count;
+#endif
+
     // Read live transforms on the main thread before handing a detached snapshot to the writer.
     Checkpoint CaptureCheckpoint(out bool moving, out bool timers)
     {
         moving = timers = false;
-        var data = new Checkpoint { version = 2, items = new List<Item>(), skills = SkillProgress.Capture() };
+        var data = new Checkpoint { version = 2, items = new List<Item>(states.Count), skills = SkillProgress.Capture() };
         if (data.skills != null)
         {
             // Selection and the currently aimed shelf belong to each individual player.
@@ -200,24 +218,22 @@ public sealed partial class CoopShopCards
                 timers |= data.skills.cooldowns[i] > 0f || data.skills.activeTimes[i] > 0f;
             }
         }
-        // A series claims a shelf row in placement order. Rebuild that same order after a reload.
-        var changes = new List<CoopCardMessage>(states.Values);
-        changes.Sort((a, b) => a.Revision.CompareTo(b.Revision));
-        foreach (var m in changes)
+        foreach (var m in states.Values)
         {
             if (IsKeyState(m.Action))
             {
                 var position = m.Action == CoopCardAction.KeyHeld ? DropPosition(m.Actor, m.Position) : m.Position;
-                data.items.Add(new Item { id = m.Card.ToString("N"), position = position,
+                data.items.Add(new Item { cardId = m.Card, revision = m.Revision, position = position,
                     rotation = keys[m.Card].AuthoredRotation, keyUsed = m.Action == CoopCardAction.KeyUsed });
                 continue;
             }
             var pack = layout.AvailablePack(m.Card);
             layout.Cards.TryGetValue(m.Card, out var card);
-            if (!layout.UnconsumedPack(m.Card) && !card) continue;
+            if (!card && !layout.UnconsumedPack(m.Card)) continue;
             Transform t = pack ? pack.transform : card ? card.transform : null;
-            Vector3 p = t ? t.position : m.Position;
-            Quaternion q = t ? t.rotation : m.Rotation;
+            Vector3 p = m.Position;
+            Quaternion q = m.Rotation;
+            if (t) t.GetPositionAndRotation(out p, out q);
             if (m.Action == CoopCardAction.Held || m.Action == CoopCardAction.PackClaimed)
             {
                 p = DropPosition(m.Actor, p);
@@ -225,10 +241,10 @@ public sealed partial class CoopShopCards
             }
             var physics = m.PhysicalPose == 0 ? null : ThrownPhysicsSaveState.Capture(pack ? pack.PhysicsBody : card ? card.PhysicsBody : null);
             moving |= physics != null && !physics.isSleeping;
-            data.items.Add(new Item { id = m.Card.ToString("N"), position = p, rotation = q, physics = physics,
+            data.items.Add(new Item { cardId = m.Card, revision = m.Revision, position = p, rotation = q, physics = physics,
                 physicalPose = m.PhysicalPose != 0 && (m.Action == CoopCardAction.Flight || m.Action == CoopCardAction.Ground),
                 placedBy = m.Action == CoopCardAction.OnShelf && m.PlacementCredit == 1 ? m.Actor : 0,
-                slot = m.Action == CoopCardAction.OnShelf ? m.Slot.ToString("N") : null });
+                slotId = m.Action == CoopCardAction.OnShelf ? m.Slot : (Guid?)null });
         }
         return data;
     }

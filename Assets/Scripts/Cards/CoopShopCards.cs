@@ -76,7 +76,7 @@ public sealed partial class CoopShopCards : IDisposable
     }
 
     public static CoopShopCards Active { get; private set; }
-#if UNITY_EDITOR || TCG_COOP_SIMULATION
+#if TCG_SILENT_QA && TCG_COOP_SIMULATION
     internal CoopShopLayout BotLayout => layout;
     internal bool BotCanFetch(Guid id) => !states.TryGetValue(id, out var state) || state.Action == CoopCardAction.Ground;
 

@@ -9,10 +9,10 @@ using UnityEngine;
 // enumeration order and printed card names can all differ between players.
 internal sealed class CoopShopLayout
 {
-    public readonly Dictionary<Guid, WorldCard> Cards = new Dictionary<Guid, WorldCard>();
-    public readonly Dictionary<WorldCard, Guid> CardIds = new Dictionary<WorldCard, Guid>();
-    public readonly Dictionary<Guid, DisplaySlot> Slots = new Dictionary<Guid, DisplaySlot>();
-    public readonly Dictionary<Component, Guid> SlotIds = new Dictionary<Component, Guid>();
+    public readonly Dictionary<Guid, WorldCard> Cards;
+    public readonly Dictionary<WorldCard, Guid> CardIds;
+    public readonly Dictionary<Guid, DisplaySlot> Slots;
+    public readonly Dictionary<Component, Guid> SlotIds;
     readonly Dictionary<Guid, CardDefinition> packContents = new Dictionary<Guid, CardDefinition>();
     readonly Dictionary<Guid, Guid> sourcePacks = new Dictionary<Guid, Guid>();
     readonly Dictionary<WorldBoosterPack, Guid[]> packKeys = new Dictionary<WorldBoosterPack, Guid[]>();
@@ -20,14 +20,23 @@ internal sealed class CoopShopLayout
     readonly Dictionary<Guid, WorldBoosterPack> packs = new Dictionary<Guid, WorldBoosterPack>();
     readonly Dictionary<Guid, WorldCard> previews = new Dictionary<Guid, WorldCard>();
 
-    readonly Dictionary<Transform, Guid> authored = new Dictionary<Transform, Guid>();
+    internal Dictionary<Guid, WorldBoosterPack>.KeyCollection AvailablePackIds => packs.Keys;
 
     public CoopShopLayout()
     {
         using var hash = SHA256.Create();
-        foreach (var map in UnityEngine.Object.FindObjectsByType<CoopSceneIdentities>()) map.CopyTo(authored);
+        var maps = UnityEngine.Object.FindObjectsByType<CoopSceneIdentities>();
+        int authoredCount = 0;
+        foreach (var map in maps) authoredCount += map.EntryCount;
+        var authored = new Dictionary<Transform, Guid>(authoredCount);
+        foreach (var map in maps) map.CopyTo(authored);
+
+        Guid SceneKey(Transform target) => authored.TryGetValue(target, out var id) ? id : LegacySceneKey(hash, target);
+
         var cards = UnityEngine.Object.FindObjectsByType<WorldCard>();
-        var seen = new HashSet<Guid>();
+        Cards = new Dictionary<Guid, WorldCard>(cards.Length);
+        CardIds = new Dictionary<WorldCard, Guid>(cards.Length);
+        var seen = new HashSet<Guid>(cards.Length);
         var repeated = new HashSet<Guid>();
         var persistentIds = new Guid[cards.Length];
         for (int i = 0; i < cards.Length; i++)
@@ -52,15 +61,20 @@ internal sealed class CoopShopLayout
             }
             AddCard(id, card);
         }
-        foreach (var slot in UnityEngine.Object.FindObjectsByType<CardShelfSlot>())
-            AddSlot(hash, slot, new DisplaySlot(slot, null));
-        foreach (var slot in UnityEngine.Object.FindObjectsByType<PsaCabinetSlot>())
-            AddSlot(hash, slot, new DisplaySlot(null, slot));
+        var regularSlots = UnityEngine.Object.FindObjectsByType<CardShelfSlot>();
+        var psaSlots = UnityEngine.Object.FindObjectsByType<PsaCabinetSlot>();
+        int slotCount = regularSlots.Length + psaSlots.Length;
+        Slots = new Dictionary<Guid, DisplaySlot>(slotCount);
+        SlotIds = new Dictionary<Component, Guid>(slotCount);
+        foreach (var slot in regularSlots)
+            AddSlot(SceneKey(slot.transform), slot, new DisplaySlot(slot, null));
+        foreach (var slot in psaSlots)
+            AddSlot(SceneKey(slot.transform), slot, new DisplaySlot(null, slot));
         foreach (var pack in UnityEngine.Object.FindObjectsByType<WorldBoosterPack>())
         {
             var contents = pack.PeekPreRolledContents();
             if (contents == null || contents.Count == 0) continue;
-            Guid source = SceneKey(hash, pack.transform);
+            Guid source = SceneKey(pack.transform);
             var keys = new Guid[contents.Count];
             for (int i = 0; i < keys.Length; i++)
             {
@@ -73,8 +87,6 @@ internal sealed class CoopShopLayout
             packs.Add(source, pack);
         }
     }
-
-    Guid SceneKey(HashAlgorithm hash, Transform t) => authored.TryGetValue(t, out var id) ? id : LegacySceneKey(hash, t);
 
     public static Guid LegacySceneKey(HashAlgorithm hash, Transform t)
     {
@@ -99,9 +111,8 @@ internal sealed class CoopShopLayout
         CardIds.Add(card, id);
     }
 
-    void AddSlot(HashAlgorithm hash, Component component, DisplaySlot slot)
+    void AddSlot(Guid key, Component component, DisplaySlot slot)
     {
-        var key = SceneKey(hash, component.transform);
         Slots.Add(key, slot);
         SlotIds.Add(component, key);
     }

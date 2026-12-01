@@ -35,7 +35,7 @@ public partial class CoopShopQaPlayer
     IEnumerator EnterFullShop()
     {
         CoopSession.SetRooms(new FullTestRoom(peer == 1));
-        CoopSession.BeginShop();
+        CoopSession.BeginShop(freshHost: peer == 1 && (mode == "full-shop" || mode == "upper-shop"));
         while (!GameScenes.IsActiveGameScene() || GameSceneLoader.IsLoading || !CardInstancedRenderManager.IsGameplayReady)
             yield return null;
         Check(SceneManager.sceneCount == 1 && SceneManager.GetActiveScene().name == GameScenes.CoopShop,

@@ -381,7 +381,9 @@ public partial class CoopShopQaPlayer
         controller.enabled = true;
         Physics.SyncTransforms();
 
-        var target = RenderTexture.GetTemporary(1280, 720, 24, RenderTextureFormat.ARGB32);
+        bool fullHd = Argument("-coop-qa-tour-height") == "1080";
+        var target = RenderTexture.GetTemporary(fullHd ? 1920 : 1280, fullHd ? 1080 : 720, 24, RenderTextureFormat.ARGB32);
+        Record($"render target {target.width}x{target.height}");
         var render = new RenderPipeline.StandardRequest { destination = target };
         var samples = new List<double>(2048);
         string report = ResultPath("rendered-tour.csv");

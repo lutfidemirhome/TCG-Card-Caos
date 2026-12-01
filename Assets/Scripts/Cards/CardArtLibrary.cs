@@ -442,14 +442,19 @@ public static class CardArtLibrary
 
         if (frontMaterial == null)
         {
-            frontMaterial = CreateMaterialFromTemplate(template, "CardFront_" + definition.DefinitionId);
+            Material prepared = quality == CardTextureQuality.Detail
+                ? CardInstancedRenderManager.Instance?.CoopLoadingFrontTemplate : null;
+            string materialName = "CardFront_" + definition.DefinitionId;
+            frontMaterial = prepared != null
+                ? new Material(prepared) { name = materialName }
+                : CreateMaterialFromTemplate(template, materialName);
             ApplyFrontTexture(frontMaterial, definition.FrontTexture);
             if (quality == CardTextureQuality.World)
             {
                 frontMaterial.enableInstancing = true;
                 ConfigureGroundWorldMaterial(frontMaterial);
             }
-            else
+            else if (prepared == null)
             {
                 ConfigureHandDetailMaterial(frontMaterial);
             }
@@ -458,6 +463,20 @@ public static class CardArtLibrary
         }
 
         return frontMaterial;
+    }
+
+    internal static Material CreateCoopLoadingFrontTemplate()
+    {
+        // The authored fronts share the same render state. Configure it once before
+        // cloning each definition's private material and assigning its own texture.
+        // An incomplete template still goes through the ordinary per-card repair.
+        if (IsBrokenMaterial(_sharedFrontDetailTemplate)
+            || !_sharedFrontDetailTemplate.HasProperty("_BaseMap")
+            || !_sharedFrontDetailTemplate.HasProperty("_MainTex"))
+            return null;
+        var prepared = new Material(_sharedFrontDetailTemplate) { name = "Co-op loading card front" };
+        ConfigureHandDetailMaterial(prepared);
+        return prepared;
     }
 
     static Material CreateMaterialFromTemplate(Material template, string materialName)

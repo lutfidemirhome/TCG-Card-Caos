@@ -12,7 +12,7 @@ using UnityEditor;
 [ExecuteAlways]
 public class CardShelfSlot : MonoBehaviour
 {
-    const string PreviewObjectName = "SlotCardPreview";
+    public const string PreviewObjectName = "SlotCardPreview";
 
     static readonly Color PreviewFillColor = new Color(1f, 0.82f, 0.12f, 0.45f);
     static readonly Color PreviewEdgeColor = new Color(1f, 0.92f, 0.2f, 0.95f);
@@ -185,7 +185,9 @@ public class CardShelfSlot : MonoBehaviour
 
     void Awake()
     {
-        if (Application.isPlaying)
+        // Enabled slots hide their preview in OnEnable. Disabled authored slots
+        // still receive Awake and must also hide their guide in Editor play mode.
+        if (Application.isPlaying && !enabled)
             HidePreviewForPlayMode();
     }
 
@@ -225,11 +227,18 @@ public class CardShelfSlot : MonoBehaviour
 
     void OnDisable()
     {
-        SetPreviewActive(false);
+        // Scene unloading and player builds can remove the guide before the
+        // slot is disabled. Only hide renderers that were actually bound.
+        if (Application.isPlaying)
+            HidePreviewForPlayMode();
+        else
+            SetPreviewRenderersEnabled(false);
     }
 
     void OnValidate()
     {
+        if (Application.isPlaying)
+            return;
 #if UNITY_EDITOR
         if (IsEditingPrefabAsset())
             return;
@@ -324,6 +333,8 @@ public class CardShelfSlot : MonoBehaviour
 
     void SetPreviewRenderersEnabled(bool enabled)
     {
+        if (!_fillRenderer && !_edgeRenderer)
+            return;
 #if UNITY_EDITOR
         if (IsEditingPrefabAsset())
             return;
@@ -342,6 +353,10 @@ public class CardShelfSlot : MonoBehaviour
 
     void EnsurePreview()
     {
+#if UNITY_EDITOR
+        if (BuildPipeline.isBuildingPlayer)
+            return;
+#endif
         if (_previewRoot == null)
         {
             Transform existing = transform.Find(PreviewObjectName);

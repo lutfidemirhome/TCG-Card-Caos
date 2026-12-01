@@ -9,6 +9,8 @@ Bu projede co-op işine başlarken çalıştığın proje kopyasındaki `AGENTS.
 
 ## Geliştirme ve test
 
+- Gerçek oyuncu menüsünde ve normal Unity Editor oturumunda yalnızca Steam oda akışını göster. Botlu denemeleri ve sahte oda denetimlerini oyuncu arayüzüne bağlama. Botlar yalnızca ayrı, sessiz otomasyon sürümünün test komutundan başlatılır.
+
 - Tek oyunculu mağazanın kaynağı co-op dalının ayrıldığı `full_release_card_1` sürümüdür (`959270336`). `Assets/Scenes/MainScene.unity` ve `MainScene.unity.meta` dosyalarını değiştirme. Unity testlerinde bu sahneyi yeniden kaydetme. Teslim ve commit öncesinde `git diff --exit-code 959270336 -- Assets/Scenes/MainScene.unity Assets/Scenes/MainScene.unity.meta` çıktısı boş olmalı.
 - Tek oyunculu mağaza, kart sunumu ve etkileşim zamanlaması için aynı eylemin tek oyunculu sürümünü referans al. Ağ üzerindeki sahiplik onayını kartın elde veya rafta görünme animasyonundan ayrı değerlendir.
 - Her geliştirme aşamasında değişikliğe uygun yerel çok oyunculu testi çalıştır. Kart işlemlerinde normal kartları, İngilizce ve Japonca PSA/TCG kartlarını, kapalı paketi ve açılan ürünleri kapsa. Hareket veya görüntü değiştiğinde üç botla dört katı ve merdivenleri gözle, kart netliğini ve kare sürelerini kontrol et.
@@ -22,6 +24,14 @@ Bu projede co-op işine başlarken çalıştığın proje kopyasındaki `AGENTS.
 - Ortak beceriler değiştiğinde sessiz dört oyunculu `skills` senaryosunu çalıştır. Sesli sohbeti `Tools/tests/voice/Voice.csproj` ile aygıtsız dene. Aynı anda iki konuşmacıyı, kişisel susturmayı, tüm sesi kapatmayı, mikrofonu kapatıp hemen açmayı ve oda değiştirmeyi kontrol et.
 - Son testten sonra Unity Console’u incele, hata ve istisnaların nedenini düzeltip yeniden doğrula. Test için açtığın oyun süreçlerini kapat. Mağaza yerleşimi üzerinde çalışırken `CoopShop` sahnesini düzenlemeye açık bırak. Diğer testlerden sonra `MenuScene` sahnesine dön. Her iki durumda da Editor’ün Edit modunda ve sessiz olduğunu doğrula.
 - İki gerçek Steam hesabıyla uçtan uca bağlantı, ses ve başarım doğrulamasını co-op tamamlandığında, yayın öncesinde yap. Sesli dinleme testi için kullanıcının son ses testi isteğini bekle.
+
+## Co-op performansını karşılaştırma
+
+- Dolap yuvalarının düzenleme kılavuzları dört katlı mağazanın Windows derlemesinden çıkarılır. Yükleme düzenini değiştirirken sessiz test sürümünü menüden başlatıp üç botla mağazaya giriş süresini ölç, ardından dört ayrı oyuncuyla mağazaya geç katılmayı ve eski kaydı açmayı dene. Raf yuvalarının kimliklerini, kartların uzaktan ve yakından çizimini ve dolapların tamamlanmasını gerçek mağazada doğrula.
+
+- Değişiklikten önceki ve sonraki sessiz Windows sürümlerini aynı makinede ve aynı çözünürlükte sırayla çalıştır. Üç botla dört katı 1080p çizdirmek için `./Tools/Test-CoopShop.ps1 -Cases render-tour -Tour1080p` kullan. Varsayılan tur 720p çizer. `rendered-tour.csv` içindeki ortanca, P95, P99 ve en uzun kareyi aynı rota bölümleri arasında karşılaştır. İlk çizimin ısınma süresini ayrıca bildir. Süre, oyun kamerasının çizimini ve GPU sonucunun okunmasını içerir.
+- `render-tour/events-1.txt` içinde sessiz test sürümünde iki süre ayrı kaydedilir. İlki mağazayı başlatma komutundan yükleme ekranının kapanmasına, ikincisi menüden mağazanın oynanabilir hale gelmesine kadar geçen süredir. Dolu mağazaya sonradan giren misafir için `dense-join/events-4.txt` içindeki menüden etkileşime ve ilk durum paketinden etkileşime kadar geçen süreleri kullan. Ağ ölçümlerinin dört yerel oyun sürecinden geldiğini belirt.
+- Boş ve dolu rafları karşılaştırırken `./Tools/Test-CoopShop.ps1 -Cases busy-empty,busy-full -FixtureDirectory $kayitKlasoru` çalıştır. `$kayitKlasoru` önceki `dense-seed` koşusundaki `dense.json` dosyasını içeren klasördür. `frames-1080p.csv` ev sahibinin karelerini ölçer. `busy-full/checkpoint-capture.csv` çizim turundan sonra dolu mağazanın kayıt verisini hazırlarken ana oyun iş parçacığında geçen süreyi ve ayrılan belleği ölçer. Aynı kalem sayısındaki yedi örneğin ortancasını karşılaştır. JSON yazımı ve disk süresini bu ölçümden ayrı değerlendir.
 
 ## Her değişiklikte hafızayı güncelle
 

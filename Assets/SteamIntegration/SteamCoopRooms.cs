@@ -601,7 +601,7 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopPlayerProfile, ICoopRoom
         if (InRoom) reconnect = default;
         if (InRoom && locallyReady && !CoopSession.InShop)
         {
-            if (SteamMatchmaking.GetLobbyData(lobby, PhaseKey) == Playing) CoopSession.BeginShop();
+            if (SteamMatchmaking.GetLobbyData(lobby, PhaseKey) == Playing) CoopSession.BeginShop(freshHost: IsHost && !resume);
             else if (IsHost && startRequested && peers.TrueForAll(Ready)) LaunchShop();
         }
         CoopSession.Notify();
@@ -636,7 +636,7 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopPlayerProfile, ICoopRoom
             SetStatus(LocalizationKeys.CoopFailed);
             return;
         }
-        CoopSession.BeginShop();
+        CoopSession.BeginShop(freshHost: IsHost && !resume);
     }
 
     void SetStatus(string key) { StatusKey = key; CoopSession.Notify(); }

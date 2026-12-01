@@ -72,7 +72,9 @@ public class CardShelf : MonoBehaviour, IInteractable
         if (placementRoot == null)
             placementRoot = transform;
         PersistentId.GetOrCreate(gameObject);
-        RefreshSlotCache();
+        // OnEnable invalidates the cache immediately after Awake. The first
+        // shelf query builds it from the active scene, including all its rows.
+        if (!CoopSession.InShop) RefreshSlotCache();
     }
 
     void Start()

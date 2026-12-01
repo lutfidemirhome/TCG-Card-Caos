@@ -12,14 +12,16 @@ public class CoopLobbyNavigationTests
 {
     sealed class GuestRoom : ICoopRooms, ICoopPlayerProfile, ICoopRoomControls, ICoopRoomInvites
     {
-        public bool Online => true;
+        public bool Online { get; set; } = true;
         public bool Busy => false;
         public bool InRoom { get; private set; }
         public bool IsHost { get; set; }
         public bool NeedsPassword { get; private set; }
         public bool RequiresPassword;
-        public bool IsPrivate => false;
-        public bool IsLocked => false;
+        public bool IsPrivate { get; private set; }
+        public bool IsLocked { get; private set; }
+        public string HostedPassword, SubmittedPassword;
+        public int SteamInviteRequests;
         public string StatusKey { get; private set; }
         public void RejectEntry(string reason) { NeedsPassword = false; StatusKey = reason; CoopSession.Notify(); }
         public ulong LocalId => IsHost ? 1UL : 2UL;
@@ -58,10 +60,23 @@ public class CoopLobbyNavigationTests
         public void GetOnlineFriends(List<CoopFriend> friends) { friends.Clear(); friends.Add(new CoopFriend(3, "Friend")); }
         public bool InviteFriend(ulong id) { Invited = id; return true; }
         public void Leave() { InRoom = GuestReady = NeedsPassword = false; results.Clear(); CoopSession.Notify(); }
-        public void Host(bool inviteOnly, string password) => Assert.Fail();
+        public void Host(bool inviteOnly, string password)
+        {
+            IsPrivate = inviteOnly;
+            IsLocked = !string.IsNullOrEmpty(password);
+            HostedPassword = password;
+        }
+        public void ConfirmHostedRoom() { IsHost = InRoom = true; CoopSession.Notify(); }
         public void StartShop() => NewShopRequests++;
-        public void SubmitPassword(string password) => Assert.Fail();
-        public void Invite() => Assert.Fail();
+        public void SubmitPassword(string password)
+        {
+            Assert.That(NeedsPassword, Is.True);
+            SubmittedPassword = password;
+            NeedsPassword = false;
+            InRoom = true;
+            CoopSession.Notify();
+        }
+        public void Invite() => SteamInviteRequests++;
         public void ToggleJoin() => Assert.Fail();
         public void RemovePlayer(ulong id) => Removed = id;
         public void Reconnect() => Assert.Fail();
@@ -116,6 +131,53 @@ public class CoopLobbyNavigationTests
     Button ButtonWith(string text) => menu.GetComponentsInChildren<Button>()
         .Single(b => b.GetComponentInChildren<TMP_Text>()?.text == text);
     void Click(string key) => ButtonWith(Localization.Get(key)).onClick.Invoke();
+
+    [UnityTest]
+    public IEnumerator OfflineLobbyShowsSteamStatusAndOnlyCharacterAndBackAreActionable()
+    {
+        room.Online = false;
+        var overlay = menu.GetComponentInChildren<CoopLobbyPanel>().transform.Find("Co-op");
+        foreach (var service in new ICoopRooms[] { room, null })
+        {
+            CoopSession.SetRooms(service);
+            yield return null;
+            var enabled = overlay.GetComponentsInChildren<Button>().Where(b => b.IsInteractable());
+            Assert.That(enabled.Select(b => b.GetComponentInChildren<TMP_Text>().text), Is.EquivalentTo(new[] {
+                Localization.Get("coop.character"), Localization.Get(LocalizationKeys.CoopBack)
+            }));
+            Assert.That(overlay.GetComponentsInChildren<TMP_Text>().Any(label =>
+                label.text == Localization.Get(LocalizationKeys.CoopOffline)), Is.True);
+            Assert.That(overlay.GetComponentInChildren<TMP_InputField>().interactable, Is.False);
+            Assert.That(CoopSession.InShop, Is.False);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator HostSubmitsVisibilityAndOptionalPasswordAndWaitsForTheRoom()
+    {
+        foreach (bool inviteOnly in new[] { true, false })
+        {
+            Click(LocalizationKeys.CoopCreate);
+            yield return null;
+            if (inviteOnly)
+            {
+                Click(LocalizationKeys.CoopPrivate);
+                yield return null;
+                menu.GetComponentInChildren<TMP_InputField>().text = "lobby-42";
+            }
+            Click(LocalizationKeys.CoopCreate);
+            yield return null;
+            Assert.That(room.IsPrivate, Is.EqualTo(inviteOnly));
+            Assert.That(room.HostedPassword, Is.EqualTo(inviteOnly ? "lobby-42" : string.Empty));
+            Assert.That(ButtonWith(Localization.Get(LocalizationKeys.CoopCreate)), Is.Not.Null);
+            Assert.That(room.InRoom || CoopSession.InShop, Is.False);
+            room.ConfirmHostedRoom();
+            yield return null;
+            Assert.That(ButtonWith(Localization.Get(LocalizationKeys.CoopInvite)), Is.Not.Null);
+            Click(LocalizationKeys.CoopLeave);
+            yield return null;
+        }
+    }
 
     [UnityTest]
     public IEnumerator HostConfirmsReplacingShopAndRemovingUnreadyGuest()
@@ -599,13 +661,23 @@ public class CoopLobbyNavigationTests
     [UnityTest]
     public IEnumerator PasteCodeAndInviteAnOnlineFriend()
     {
+        room.RequiresPassword = true;
         var input = menu.GetComponentsInChildren<TMP_InputField>().Single();
         Assert.That(ButtonWith(Localization.Get(LocalizationKeys.CoopJoin)).interactable, Is.False);
         input.text = room.RoomCode;
         Click(LocalizationKeys.CoopJoin);
         yield return null;
+        Assert.That(room.NeedsPassword, Is.True);
+        input = menu.GetComponentInChildren<TMP_InputField>();
+        Assert.That(input.contentType, Is.EqualTo(TMP_InputField.ContentType.Password));
+        input.text = "join-42";
+        Click(LocalizationKeys.CoopJoin);
+        yield return null;
+        Assert.That(room.SubmittedPassword, Is.EqualTo("join-42"));
         Click(LocalizationKeys.CoopInvite);
         yield return null;
+        Click(LocalizationKeys.CoopInviteSteam);
+        Assert.That(room.SteamInviteRequests, Is.EqualTo(1));
         ButtonWith("Friend").onClick.Invoke();
         yield return null;
         Assert.That(room.Invited, Is.EqualTo(3UL));

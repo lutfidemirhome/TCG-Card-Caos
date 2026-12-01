@@ -9,7 +9,8 @@ param(
     [ValidateSet('store','gallery','legacy','hands','aisle','render-tour','endurance','finish-shop','upper-shop','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa','dense-seed','dense-join','dense-resume','aim-shop','busy-empty','busy-full','throw-shop','skills')]
     [string[]]$Cases = @('store','gallery','legacy','upper-shop','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa'),
     [string]$PlayerPath = (Join-Path $env:TEMP 'TCGCoopShopQA/player/CoopShopQA.exe'),
-    [string]$FixtureDirectory
+    [string]$FixtureDirectory,
+    [switch]$Tour1080p
 )
 $ErrorActionPreference = 'Stop'
 $player = Get-Item -LiteralPath $PlayerPath
@@ -26,10 +27,12 @@ if ($FixtureDirectory) {
 }
 
 function Start-Peer($number, $scenario, $folder) {
-    $width, $height = if ($scenario -in @('busy-empty','busy-full')) { 1920, 1080 } elseif ($scenario -in @('endurance','hands','aisle')) { 1280, 720 } else { 800, 450 }
+    $fullHdTour = $scenario -eq 'render-tour' -and $Tour1080p
+    $width, $height = if ($scenario -in @('busy-empty','busy-full') -or $fullHdTour) { 1920, 1080 } elseif ($scenario -in @('endurance','hands','aisle')) { 1280, 720 } else { 800, 450 }
     $arguments = @('-force-d3d11', '-screen-width', "$width", '-screen-height', "$height",
         '-coop-qa-case', $scenario, '-coop-qa-dir', $folder, '-coop-qa-peer', "$number",
         '-logFile', (Join-Path $folder "$scenario-$number.log"))
+    if ($fullHdTour) { $arguments += @('-coop-qa-tour-height','1080') }
     if ($scenario -in @('full-shop','upper-shop','dense-join','throw-shop') -or ($number -ne 1 -and $scenario -in @('busy-empty','busy-full'))) { $arguments += '-nographics' }
     & $launcher -QAPlayer $player.FullName -ProofDirectory $folder -PlayerArguments $arguments -PassThru
 }

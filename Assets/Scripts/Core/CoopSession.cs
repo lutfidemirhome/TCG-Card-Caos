@@ -74,19 +74,26 @@ public static class CoopSession
     public const int MaxPasswordLength = 64;
     public static string SingleLineName(string name) => name?.Replace('\r', ' ').Replace('\n', ' ') ?? string.Empty;
     public static ICoopRooms Rooms { get; private set; }
-    // Bot sessions supply the in-game roster without impersonating a Steam lobby.
+#if TCG_SILENT_QA && TCG_COOP_SIMULATION
     internal static ICoopShopRoster TestRoster { get; set; }
     public static ICoopShopRoster ShopRoster => TestRoster ?? Rooms as ICoopShopRoster;
+#else
+    public static ICoopShopRoster ShopRoster => Rooms as ICoopShopRoster;
+#endif
     public static bool InShop { get; private set; }
+    internal static bool IsFreshHostShop { get; private set; }
     public static bool ShowLobbyOnMenu { get; private set; }
     public static event Action Changed;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     static void Reset()
     {
+#if TCG_SILENT_QA && TCG_COOP_SIMULATION
         TestRoster = null;
+#endif
         Rooms = null;
         InShop = false;
+        IsFreshHostShop = false;
         ShowLobbyOnMenu = false;
         Changed = null;
         SceneManager.sceneLoaded -= SceneLoaded;
@@ -97,7 +104,10 @@ public static class CoopSession
     {
         if (scene.name != GameScenes.MainMenu || !InShop) return;
         InShop = false;
+        IsFreshHostShop = false;
+#if TCG_SILENT_QA && TCG_COOP_SIMULATION
         TestRoster = null;
+#endif
         if (Rooms?.InRoom == true) Rooms.Leave();
         Notify();
     }
@@ -126,10 +136,11 @@ public static class CoopSession
         return true;
     }
 
-    public static void BeginShop()
+    public static void BeginShop(bool freshHost = false)
     {
         if (!CanEnter) return;
         InShop = true;
+        IsFreshHostShop = freshHost;
         ShowLobbyOnMenu = true;
         GameSceneLoader.StartNewGame();
     }

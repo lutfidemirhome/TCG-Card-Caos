@@ -179,6 +179,23 @@ public partial class CoopShopQaPlayer
                 for (int i = 0; i < 35; i++) yield return null;
                 Check(renderer.sharedMaterial.GetTexture("_BaseMap") == print.Definition.FrontTexture, "near shelf uses original print");
                 Record($"{distant.Length} distant shelf faces used the atlas. Close view used the original texture for {print.name}.");
+                int expectedItems = net.QaCaptureCheckpoint();
+                Check(expectedItems >= placed, "dense snapshot includes all shelved cards");
+                var captures = new List<string> { "sample,items,capture_ms,allocated_bytes" };
+                for (int sample = 1; sample <= 7; sample++)
+                {
+                    yield return null;
+                    long allocated = GC.GetAllocatedBytesForCurrentThread();
+                    double began = Time.realtimeSinceStartupAsDouble;
+                    int items = net.QaCaptureCheckpoint();
+                    double ms = (Time.realtimeSinceStartupAsDouble - began) * 1000;
+                    long bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
+                    Check(items == expectedItems, "checkpoint item count stayed stable");
+                    // Some Mono players do not expose the per-thread allocation counter.
+                    string allocatedBytes = bytes > 0 ? bytes.ToString(System.Globalization.CultureInfo.InvariantCulture) : "";
+                    captures.Add(FormattableString.Invariant($"{sample},{items},{ms:F3},{allocatedBytes}"));
+                }
+                File.WriteAllLines(ResultPath("checkpoint-capture.csv"), captures);
             }
             yield return WaitForPeers("busy-finished");
         }

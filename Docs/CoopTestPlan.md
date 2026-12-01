@@ -4,7 +4,7 @@ Unity Editor'de ana menüden **Multiplayer → Karakter** ekranını aç. Steam 
 
 Co-op mağazasında sağ üstteki sıralamayı L ile küçültüp aç. V ile konuşma sırasında küçük görünümde oyuncu adı ve mikrofon simgesini kontrol et. Esc → Oyuncular ekranında bir kişiyi ve tüm sesli sohbeti ayrı ayrı susturup aç. Sessiz yerel sürümde `Tools/Invoke-BackgroundUnity.ps1 -Steps shop,standings,capture,pause,click:Button_Load,capture` dört oyuncuyu, sıralamayı ve menüye erişimi doğrular. `full-shop` senaryosu kartı yerleştiren kişinin sayısını ev sahibinde, misafirlerde ve yeniden bağlanan oyuncuda karşılaştırır.
 
-**3 botla test** birinci şahıs oyuncuyu ve üç isimli botu aynı mağazaya yerleştirir. Botlar yerdeki kartlara yürür, onları alır, normal kartları uygun rafa ve PSA kartlarını uygun dolap yuvasına taşır. Paket açan bot, çıkan kartları sırayla yerleştirir. Botlar merdivenle kat değiştirir. Bu yerel odanın ilerlemesi geçicidir. Bağımsız test sürümünde aynı odayı etkinleştirmek için derlemeye `TCG_COOP_SIMULATION` sembolünü ekle.
+Botlu mağaza yalnızca ayrı, sessiz Windows otomasyon derlemesinde test aracı tarafından başlatılır. Normal Unity Editor ve oyuncu sürümündeki Multiplayer menüsü oda kurma, arkadaş daveti ve odaya katılma için kullanılır. İki bilgisayarlı Steam provasında her iki oyuncu da aynı test paketini kullanır.
 
 1. Windows oyuncu sürümünde mağazayı gez, merdivenle üst kata çık ve kare sürelerini ölç.
 2. Dört oyuncu aynı anda yürürken, rafa kart yerleştirirken ve paket açarken kare sürelerini karşılaştır.

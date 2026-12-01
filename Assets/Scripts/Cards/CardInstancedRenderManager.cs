@@ -16,6 +16,9 @@ public class CardInstancedRenderManager : MonoBehaviour
 
     const int MaxInstancesPerBatch = 1023;
     const int CardsRegisteredPerFrame = 256;
+    // While the overlay covers the shop, spend up to 12 ms on registration
+    // before yielding. Low frame rates otherwise add a full frame per 5 ms of work.
+    const double CoopLoadingSliceSeconds = .012;
 
     [SerializeField] float drawDistance = 40f;
 
@@ -34,6 +37,7 @@ public class CardInstancedRenderManager : MonoBehaviour
     Coroutine _playModeSetupRoutine;
 
     public static CardInstancedRenderManager Instance => _instance;
+    internal Material CoopLoadingFrontTemplate { get; private set; }
 
     public static bool DeferGroundRegistration { get; private set; }
 
@@ -60,7 +64,10 @@ public class CardInstancedRenderManager : MonoBehaviour
     public void SchedulePlayModeSetup()
     {
         if (_playModeSetupRoutine != null)
+        {
             StopCoroutine(_playModeSetupRoutine);
+            ReleaseLoadingFrontTemplate();
+        }
 
         _playModeSetupRoutine = StartCoroutine(PlayModeSetupRoutine());
     }
@@ -113,7 +120,16 @@ public class CardInstancedRenderManager : MonoBehaviour
 
         GameSceneLoader.ClearPendingLoad();
         EndBulkGroundLoad();
-        yield return RegisterAllGroundCardsRoutine();
+        if (CoopSession.InShop)
+            CoopLoadingFrontTemplate = CardArtLibrary.CreateCoopLoadingFrontTemplate();
+        try
+        {
+            yield return RegisterAllGroundCardsRoutine();
+        }
+        finally
+        {
+            ReleaseLoadingFrontTemplate();
+        }
         yield return CardGroundStack.RebuildAllAsync();
         // Re-apply shelf/PSA poses AFTER ground rebuild — ApplyPileLayers used to snap Y to floor.
         RefreshAllShelfCardVisuals();
@@ -211,6 +227,11 @@ public class CardInstancedRenderManager : MonoBehaviour
 
         WorldCard[] cards = Object.FindObjectsByType<WorldCard>(
             FindObjectsInactive.Exclude);
+        // A fixed 256 cards per rendered frame makes a 10,000-card room wait for
+        // nearly 40 frames even when the main thread has time left for loading.
+        bool timedLoad = CoopSession.InShop;
+        int checkInterval = timedLoad ? 32 : CardsRegisteredPerFrame;
+        double sliceStarted = Time.realtimeSinceStartupAsDouble;
         for (int pass = 0; pass < 2; pass++)
         {
             bool demoPass = pass == 0;
@@ -230,9 +251,10 @@ public class CardInstancedRenderManager : MonoBehaviour
 
                 card.RegisterForInstancedGround();
                 processed++;
-                if (processed % CardsRegisteredPerFrame == 0)
+                if (processed % checkInterval == 0 && (!timedLoad || Time.realtimeSinceStartupAsDouble - sliceStarted >= CoopLoadingSliceSeconds))
                 {
                     yield return null;
+                    sliceStarted = Time.realtimeSinceStartupAsDouble;
                 }
             }
         }
@@ -289,10 +311,18 @@ public class CardInstancedRenderManager : MonoBehaviour
 
     void OnDestroy()
     {
+        ReleaseLoadingFrontTemplate();
         if (_instance == this)
         {
             _instance = null;
         }
+    }
+
+    void ReleaseLoadingFrontTemplate()
+    {
+        if (CoopLoadingFrontTemplate != null)
+            Destroy(CoopLoadingFrontTemplate);
+        CoopLoadingFrontTemplate = null;
     }
 
     void OnValidate()

@@ -1,4 +1,4 @@
-#if UNITY_EDITOR || TCG_COOP_SIMULATION
+#if TCG_SILENT_QA && TCG_COOP_SIMULATION
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -77,14 +77,14 @@ public sealed class CoopBotShop : MonoBehaviour
         SceneManager.sceneLoaded += Loaded;
     }
 
-    public static void Begin()
+    internal static void Begin()
     {
         if (!CoopSession.CanEnter || CoopSession.Rooms?.InRoom == true) return;
         var roster = new BotRoster();
         roster.UpdateNames();
         CoopSession.TestRoster = roster;
         requested = true;
-        CoopSession.BeginShop();
+        CoopSession.BeginShop(freshHost: true);
     }
 
     static void Loaded(Scene scene, LoadSceneMode mode)
@@ -164,8 +164,7 @@ public sealed class CoopBotShop : MonoBehaviour
         shop = new CoopShopCards(1, 1, peers, (_, __) => { }, Actor);
         foreach (var entry in shop.BotLayout.Cards)
             (entry.Value.UsesPsaSlab ? slabs : cards).Add(entry.Key);
-        foreach (var pack in FindObjectsByType<WorldBoosterPack>())
-            if (shop.BotLayout.PackId(pack, out var id)) packs.Add(id);
+        packs.AddRange(shop.BotLayout.AvailablePackIds);
         foreach (var pair in shop.BotLayout.SlotIds)
         {
             (string, int) key;
@@ -173,7 +172,8 @@ public sealed class CoopBotShop : MonoBehaviour
             else
             {
                 var slot = (CardShelfSlot)pair.Key;
-                key = (slot.GetComponentInParent<CardShelf>().CategoryId, slot.SlotNumber);
+                var shelf = slot.GetComponentInParent<CardShelf>();
+                key = (shelf.CategoryId, shelf.ResolveSlotNumber(slot));
             }
             if (!destinations.TryGetValue(key, out var matches)) destinations.Add(key, matches = new List<Guid>());
             matches.Add(pair.Value);

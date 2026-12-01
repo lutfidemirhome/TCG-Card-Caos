@@ -12,6 +12,7 @@ public sealed class CoopSceneIdentities : MonoBehaviour
         public string id;
     }
     [SerializeField] Entry[] entries = Array.Empty<Entry>();
+    internal int EntryCount => entries.Length;
     [SerializeField] CardDefinition[] floorCards = Array.Empty<CardDefinition>();
     readonly Dictionary<string,CardDefinition> floorById = new Dictionary<string,CardDefinition>(StringComparer.Ordinal);
     public IReadOnlyList<CardDefinition> FloorCards => floorCards;

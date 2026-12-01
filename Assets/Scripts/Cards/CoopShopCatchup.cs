@@ -4,6 +4,10 @@ using UnityEngine;
 
 public sealed partial class CoopShopCards
 {
+    const int LiveReplayBatch = 16;
+    const int SnapshotReplayBatch = 64;
+    const double SnapshotSecondsPerPeer = .00075;
+
     void PrepareSnapshot(ReplayCursor cursor)
     {
         cursor.SnapshotEnd = revision;
@@ -36,7 +40,10 @@ public sealed partial class CoopShopCards
             cursor.Sent = cursor.Acknowledged;
             PrepareSnapshot(cursor);
         }
-        int budget = cursor.Sent < cursor.SnapshotEnd ? 24 : 16;
+        bool sendingSnapshot = cursor.Sent < cursor.SnapshotEnd;
+        int budget = sendingSnapshot ? SnapshotReplayBatch : LiveReplayBatch;
+        // Each joining peer gets its own slice. A slow send cannot use the other guests' slices.
+        double deadline = sendingSnapshot ? Time.realtimeSinceStartupAsDouble + SnapshotSecondsPerPeer : 0;
         while (budget-- > 0 && cursor.Sent < revision && cursor.Sent - cursor.Acknowledged < ReplayWindow)
         {
             CoopCardMessage next;
@@ -72,6 +79,11 @@ public sealed partial class CoopShopCards
                 return;
             }
             cursor.Sent = sentThrough;
+            if (sendingSnapshot)
+            {
+                if (Time.realtimeSinceStartupAsDouble >= deadline) return;
+                if (cursor.Sent >= cursor.SnapshotEnd) budget = Math.Min(budget, LiveReplayBatch);
+            }
         }
     }
 
