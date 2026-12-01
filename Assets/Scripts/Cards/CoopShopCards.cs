@@ -25,6 +25,7 @@ public sealed partial class CoopShopCards : IDisposable
     bool closed;
     readonly IReadOnlyList<ulong> members;
     readonly Action<ulong, CoopCardMessage> send;
+    readonly Func<ulong, CoopCardMessage, bool> trySendCatchup;
     readonly Func<ulong, Transform> playerBody;
     readonly Dictionary<Guid, CoopCardMessage> states = new Dictionary<Guid, CoopCardMessage>();
     readonly Dictionary<Guid, uint> throwStartRevision = new Dictionary<Guid, uint>();
@@ -43,7 +44,7 @@ public sealed partial class CoopShopCards : IDisposable
     {
         public Guid Stream;
         public uint Sent, Acknowledged;
-        public float LastAdvance;
+        public float LastAdvance, RetryAfter;
         public bool HandsReady;
         public List<CoopCardMessage> Snapshot;
         public uint SnapshotEnd;
@@ -106,13 +107,15 @@ public sealed partial class CoopShopCards : IDisposable
     public static bool SlotPending(Component slot) => Active != null && Active.IsSlotPending(slot);
 
     public CoopShopCards(ulong local, ulong host, IReadOnlyList<ulong> members,
-        Action<ulong, CoopCardMessage> send, Func<ulong, Transform> playerBody, Func<int, float> handSkillEffect = null)
+        Action<ulong, CoopCardMessage> send, Func<ulong, Transform> playerBody, Func<int, float> handSkillEffect = null,
+        Func<ulong, CoopCardMessage, bool> trySendCatchup = null)
     {
         shopScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
         this.local = local;
         this.host = host;
         this.members = members;
         this.send = send;
+        this.trySendCatchup = trySendCatchup ?? ((peer, message) => { send(peer, message); return true; });
         this.playerBody = playerBody;
         applyHandSkill = handSkillEffect ?? CardSkillController.ApplySharedHandSkill;
         layout = new CoopShopLayout();

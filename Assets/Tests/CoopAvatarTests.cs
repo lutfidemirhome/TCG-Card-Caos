@@ -253,6 +253,13 @@ public sealed class CoopAvatarTests
 
     [UnityTest]
     public IEnumerator AscendingHumanoidsTransferWeightBetweenPhysicalTreadsWithoutPopping()
+        => WalkStaircase(false);
+
+    [UnityTest]
+    public IEnumerator DescendingHumanoidsTransferWeightBetweenPhysicalTreadsWithoutPopping()
+        => WalkStaircase(true);
+
+    static IEnumerator WalkStaircase(bool descending)
     {
         const float run = .22f, rise = .245f;
         const int treads = 11;
@@ -276,14 +283,20 @@ public sealed class CoopAvatarTests
             Surface("Floor_Var01", Vector3.down * .05f, new Vector3(4f, .1f, 8f));
             for (int i = 0; i < treads; i++)
                 Surface("Ladder", new Vector3(0f, (i + 1) * rise - .025f, (i + .5f) * run), new Vector3(2f, .05f, run));
+            Surface("Ladder", new Vector3(0f, treads * rise - .05f, treads * run + 1f), new Vector3(2f, .1f, 2f));
             group.SetActive(true);
             Physics.SyncTransforms();
 
-            foreach (var (appearance, pace) in new[] { (0, .60f), (2, .82f) })
+            var walkers = descending ? new[] { (0, .60f), (2, .82f), (0, 3.15f), (2, 3.15f) } : new[] { (0, .60f), (2, .82f) };
+            foreach (var (appearance, pace) in walkers)
             {
+                Time.captureDeltaTime = pace > 1f ? 1f / 60f : 1f / 30f;
                 var actor = new GameObject("Simulated shop peer");
                 actor.transform.SetParent(group.transform, false);
-                actor.transform.localPosition = Vector3.back * .6f;
+                float start = descending ? treads * run + .6f : -.6f;
+                int direction = descending ? -1 : 1;
+                actor.transform.localPosition = new Vector3(0f, descending ? treads * rise : 0f, start);
+                actor.transform.forward = Vector3.forward * direction;
                 var view = actor.AddComponent<CoopAvatarView>();
                 view.Configure(CoopAppearance.Encode(appearance, 0));
                 var rig = view.Model.GetComponent<Animator>();
@@ -292,17 +305,18 @@ public sealed class CoopAvatarTests
                     r.enabled && r.name.StartsWith("shoe", System.StringComparison.OrdinalIgnoreCase));
                 yield return null;
 
-                int sampled = 0, supported = 0, lastSupport = -1, alternatingRises = 0;
-                float lastSupportHeight = 0f, largestRise = 0f;
+                int sampled = 0, supported = 0, lastSupport = -1, transfers = 0;
+                float lastSupportHeight = 0f, largestStep = 0f;
                 var previous = new[] { ankles[0].position, ankles[1].position };
                 var gap = new float[2];
                 var supportHeight = new float[2];
-                for (float z = -.6f; z <= run * 9; z += pace * Time.captureDeltaTime)
+                for (float walked = 0f; walked <= run * 9 + .6f; walked += pace * Time.captureDeltaTime)
                 {
-                    float y = Mathf.Max(0f, (z + run * .5f) * rise / run);
+                    float z = start + direction * walked;
+                    float y = Mathf.Clamp((z + run * .5f) * rise / run, 0f, treads * rise);
                     actor.transform.localPosition = new Vector3(0f, y, z);
                     yield return null;
-                    if (z >= run * 1.5f)
+                    if (z >= run * 1.5f && z <= run * 9.5f)
                     {
                         sampled++;
                         shoe.BakeMesh(baked, false);
@@ -311,7 +325,7 @@ public sealed class CoopAvatarTests
                         int stride = Mathf.Max(1, vertices.Count / 500);
                         for (int i = 0; i < vertices.Count; i += stride)
                         {
-                            Vector3 p = shoe.transform.TransformPoint(vertices[i]);
+                            Vector3 p = shoe.transform.position + shoe.transform.rotation * vertices[i];
                             int side = (p - ankles[0].position).sqrMagnitude <= (p - ankles[1].position).sqrMagnitude ? 0 : 1;
                             int tread = Mathf.Clamp(Mathf.FloorToInt((p.z - group.transform.position.z) / run) + 1, 0, treads);
                             float floor = group.transform.position.y + tread * rise;
@@ -323,7 +337,7 @@ public sealed class CoopAvatarTests
                         for (int side = 0; side < 2; side++)
                         {
                             Vector3 movement = ankles[side].position - previous[side];
-                            largestRise = Mathf.Max(largestRise, movement.y);
+                            largestStep = Mathf.Max(largestStep, direction * movement.y);
                             // A swinging sneaker can cross the edge. A weight-bearing shoe
                             // is both near the tread and almost stationary horizontally.
                             if (Mathf.Abs(gap[side]) <= .09f && Vector3.ProjectOnPlane(movement, Vector3.up).magnitude < .017f
@@ -334,7 +348,7 @@ public sealed class CoopAvatarTests
                         {
                             supported++;
                             if (lastSupport >= 0 && lastSupport != bearing &&
-                                supportHeight[bearing] - lastSupportHeight > rise * .55f) alternatingRises++;
+                                direction * (supportHeight[bearing] - lastSupportHeight) > rise * .55f) transfers++;
                             lastSupport = bearing;
                             lastSupportHeight = supportHeight[bearing];
                         }
@@ -342,9 +356,9 @@ public sealed class CoopAvatarTests
                     previous[0] = ankles[0].position;
                     previous[1] = ankles[1].position;
                 }
-                Assert.That(supported, Is.GreaterThan(sampled * .77f), "At least one shoe should carry the character during the climb");
-                Assert.That(alternatingRises, Is.GreaterThanOrEqualTo(3), "Consecutive higher supports should transfer between legs");
-                Assert.That(largestRise, Is.LessThan(rise * .66f), "One frame must not raise the ankle through an entire riser");
+                Assert.That(supported, Is.GreaterThan(sampled * .77f), $"A shoe should carry the character on the stairs ({supported}/{sampled})");
+                Assert.That(transfers, Is.GreaterThanOrEqualTo(3), "Successive supports should transfer between legs");
+                Assert.That(largestStep, Is.LessThan(rise * .66f), "An ankle should not cross a whole riser in one frame");
                 Object.DestroyImmediate(actor);
             }
         }
@@ -354,6 +368,67 @@ public sealed class CoopAvatarTests
             Object.DestroyImmediate(baked);
             Object.DestroyImmediate(group);
         }
+    }
+
+    [Test]
+    public void RemoteMovementIgnoresLatePacketsAndStopsAtTheLastConfirmedPose()
+    {
+        var actor = new GameObject("Remote pose receiver");
+        try
+        {
+            var motion = new CoopRemoteMotion();
+            var packets = new List<(float due, uint sequence, float z)>();
+            int dropped = 0, stale = 0;
+            float longestPause = 0f, pause = 0f, maxAdvance = 0f;
+            // Cross sequence wrap while walking. Delay, reorder, duplicate and lose packets.
+            uint first = uint.MaxValue - 9;
+            motion.Receive(actor.transform, Vector3.zero, 350f, 0f, first);
+            for (int frame = 1; frame <= 300; frame++)
+            {
+                float now = frame / 60f;
+                if (frame % 6 == 0 && frame <= 216)
+                {
+                    int index = frame / 6;
+                    uint sequence = unchecked(first + (uint)index);
+                    float z = Mathf.Min(now, 3f) * 3.15f;
+                    if (index % 9 == 0) dropped++;
+                    else
+                    {
+                        float delay = index % 13 == 4 ? .235f : index % 3 == 0 ? .13f : .075f;
+                        packets.Add((now + delay, sequence, z));
+                        if (index % 7 == 0) packets.Add((now + delay + .02f, sequence, z));
+                    }
+                }
+                for (int i = 0; i < packets.Count;)
+                {
+                    var p = packets[i];
+                    if (p.due > now) { i++; continue; }
+                    if (!motion.Accepts(p.sequence)) stale++;
+                    motion.Receive(actor.transform, Vector3.forward * p.z, 10f, now, p.sequence);
+                    packets.RemoveAt(i);
+                }
+                float before = actor.transform.position.z;
+                motion.Render(actor.transform, now);
+                float advance = actor.transform.position.z - before;
+                Assert.That(advance, Is.GreaterThanOrEqualTo(-.001f));
+                if (now > .6f && now < 3f)
+                {
+                    maxAdvance = Mathf.Max(maxAdvance, advance);
+                    pause = advance < .001f ? pause + 1f / 60f : 0f;
+                    longestPause = Mathf.Max(pause, longestPause);
+                }
+            }
+            Assert.That(dropped, Is.Positive);
+            Assert.That(stale, Is.Positive);
+            Assert.That(longestPause, Is.LessThan(.13f));
+            Assert.That(maxAdvance, Is.LessThan(3.15f * 2f / 60f));
+            Assert.That(actor.transform.position.z, Is.EqualTo(9.45f).Within(.001f));
+            Assert.That(Mathf.DeltaAngle(actor.transform.eulerAngles.y, 10f), Is.EqualTo(0f).Within(.01f));
+            motion.Receive(actor.transform, Vector3.left * 12f, 135f, 5.2f, unchecked(first + 40));
+            motion.Render(actor.transform, 5.2f);
+            Assert.That(actor.transform.position, Is.EqualTo(Vector3.left * 12f));
+        }
+        finally { Object.DestroyImmediate(actor); }
     }
 
     [UnityTest]

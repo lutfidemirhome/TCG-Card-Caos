@@ -53,7 +53,7 @@ public partial class CoopShopQaPlayer
         }
         if (mode == "upper-shop") BuildUpperFixtures();
         var syncTime = Stopwatch.StartNew();
-        net = new CoopShopCards((ulong)peer, 1, fullRoster, Send, id => bodies[id]);
+        net = new CoopShopCards((ulong)peer, 1, fullRoster, Send, id => bodies[id], trySendCatchup: TrySendShopReplay);
         if (mode == "upper-shop")
         {
             Check(net.BotLayout.PackId(pack, out source), "upper floor pack identity");
@@ -61,6 +61,64 @@ public partial class CoopShopQaPlayer
         }
         while (!net.SkillsReady) yield return null;
         Record("shop synchronization ms=" + syncTime.ElapsedMilliseconds);
+    }
+
+    IEnumerator RejoinAfterLeavingCardsOnStairs()
+    {
+        BeginPhase("guest carrying four cards disconnects on the middle stair", 150);
+        var stateField = typeof(CoopShopCards).GetField("states", PrivateInstance);
+        var states = (Dictionary<Guid, CoopCardMessage>)stateField.GetValue(net);
+        var cards = states.Values.Where(s => s.Action == CoopCardAction.Held && s.Actor == 3)
+            .Select(s => s.Card).OrderBy(id => id).ToArray();
+        Check(cards.Length == 4, "four remaining Japanese pack cards before disconnect");
+        var stair = new Vector3(-5.72f, 7f, 4.50f);
+        if (peer == 3) StandNear(stair + Vector3.forward);
+        else bodies[3].SetPositionAndRotation(stair + Vector3.up * .05f, Quaternion.identity);
+        net.Tick();
+        yield return WaitForPeers("carrier-on-stair");
+        if (peer == 3)
+        {
+            net.Dispose();
+            net = null;
+            GameScenes.ReturnToMenu();
+            while (!CoopSession.CanEnter) yield return null;
+            WriteMarker("carrier-away");
+        }
+        if (peer == 1)
+        {
+            while (!Exists("carrier-away")) yield return null;
+            bodies[3] = null;
+            fullRoster.Remove(3);
+            while (!cards.All(id => states[id].Action == CoopCardAction.Ground)) yield return null;
+            foreach (var id in cards)
+            {
+                var p = states[id].Position;
+                Check(Mathf.Abs(p.x - stair.x) < .4f && Mathf.Abs(p.z - stair.z) < 1.2f &&
+                    p.y > ShopDecks[1] + 1f && p.y < ShopDecks[2] - .5f, "released card stayed on the middle stairs");
+            }
+            var recovered = net.BotLayout.Cards[cards[0]];
+            StandNear(recovered.transform.position);
+            Check(localHand.TryPickup(recovered), "host picked up a released card while guest was offline");
+            while (states[cards[0]].Action != CoopCardAction.Held) yield return null;
+            bodies[3] = new GameObject("Returning QA peer 3").transform;
+            fullRoster.Add(3);
+            WriteMarker("carrier-may-rejoin");
+        }
+        if (peer == 3)
+        {
+            while (!Exists("carrier-may-rejoin")) yield return null;
+            while (File.Exists(Wire(1, peer, received[1] + 1))) received[1]++;
+            yield return EnterFullShop();
+            states = (Dictionary<Guid, CoopCardMessage>)stateField.GetValue(net);
+            Check(localHand.OccupiedHandSlots == 0, "returning guest did not retain duplicate cards");
+        }
+        while (!cards.All(id => states.TryGetValue(id, out var state) && (id == cards[0]
+            ? state.Action == CoopCardAction.Held && state.Actor == 1 : state.Action == CoopCardAction.Ground))) yield return null;
+        foreach (var id in cards)
+            Check(net.BotLayout.Cards[id] && net.BotLayout.CardIds.Values.Count(other => other == id) == 1,
+                "one registered physical card for " + id);
+        yield return WaitForPeers("stair-cards-reconciled");
+        Record("stair disconnect and rejoin: four distinct Japanese prints, three on the stairs and one picked up by the host during disconnect");
     }
 
     IEnumerator FullScene()
@@ -199,6 +257,7 @@ public partial class CoopShopQaPlayer
         Check(net.CorrectPlacements(2) == 3 && net.CorrectPlacements(3) == 1, "independent player totals");
         yield return WaitForPeers("ranked-pack-product");
         Record("verified three displays, five Japanese products, returning player and individual standings 3/1/0/0");
+        yield return RejoinAfterLeavingCardsOnStairs();
         if (peer == 1)
         {
             BeginPhase("host exit confirmation in the authored pause menu");

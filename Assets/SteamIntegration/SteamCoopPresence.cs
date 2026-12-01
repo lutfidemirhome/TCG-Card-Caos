@@ -9,7 +9,6 @@ using UnityEngine;
 internal sealed class SteamCoopPresence : IDisposable
 {
     const int Channel = 31;
-    const float SendInterval = 0.1f;
     const string RunKey = "tcg_running";
 
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
@@ -30,32 +29,7 @@ internal sealed class SteamCoopPresence : IDisposable
         public GameObject Body;
         public Pose Target;
         public CoopAvatarView View;
-        Vector3 fromPosition;
-        Quaternion fromRotation;
-        float started;
-
-        public void Receive(Pose pose, float now, bool first)
-        {
-            Transform body = Body.transform;
-            Vector3 next = Position(pose);
-            if (first || (next - body.position).sqrMagnitude > 16f)
-                body.SetPositionAndRotation(next, Quaternion.Euler(0, pose.Yaw, 0));
-            else
-                Render(now);
-            fromPosition = body.position;
-            fromRotation = body.rotation;
-            started = now;
-            Target = pose;
-        }
-
-        public void Render(float now)
-        {
-            // Traverse each network sample at a steady pace; allow a short margin
-            // for packet jitter. Lerp/Slerp hold the last pose if packets stop.
-            float progress = (now - started) / (SendInterval * 1.2f);
-            Body.transform.SetPositionAndRotation(Vector3.Lerp(fromPosition, Position(Target), progress),
-                Quaternion.Slerp(fromRotation, Quaternion.Euler(0, Target.Yaw, 0), progress));
-        }
+        public readonly CoopRemoteMotion Motion = new CoopRemoteMotion();
     }
 
     static readonly int PoseSize = Marshal.SizeOf<Pose>();
@@ -126,7 +100,7 @@ internal sealed class SteamCoopPresence : IDisposable
         float now = Time.unscaledTime;
         if (now >= nextSend)
         {
-            nextSend = now + SendInterval;
+            nextSend = now + CoopRemoteMotion.SendInterval;
             Vector3 p = player.transform.position;
             if (local == host)
             {
@@ -170,7 +144,7 @@ internal sealed class SteamCoopPresence : IDisposable
                     avatars.Add(pose.Actor, avatar);
                     RefreshRun(room, pose.Actor, avatar);
                 }
-                else if (unchecked((int)(pose.Sequence - avatar.Target.Sequence)) <= 0) continue;
+                else if (!avatar.Motion.Accepts(pose.Sequence)) continue;
                 if (local == host)
                 {
                     Vector3 next = Position(pose);
@@ -182,7 +156,8 @@ internal sealed class SteamCoopPresence : IDisposable
                         Send(pose.Actor, pose);
                     }
                 }
-                avatar.Receive(pose, now, first);
+                avatar.Motion.Receive(avatar.Body.transform, Position(pose), pose.Yaw, now, pose.Sequence);
+                avatar.Target = pose;
                 if (avatar.View.Appearance != pose.Appearance || !avatar.View.Wardrobe.Equals(pose.Wardrobe))
                 {
                     var controller = player.GetComponent<CharacterController>();
@@ -193,7 +168,7 @@ internal sealed class SteamCoopPresence : IDisposable
             }
             finally { SteamNetworkingMessage_t.Release(ptr); }
         }
-        foreach (Remote remote in avatars.Values) remote.Render(now);
+        foreach (Remote remote in avatars.Values) remote.Motion.Render(remote.Body.transform, now);
     }
 
     static Vector3 Position(Pose pose) => new Vector3(pose.X, pose.Y, pose.Z);

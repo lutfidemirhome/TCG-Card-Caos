@@ -132,6 +132,123 @@ public partial class CoopShopQaPlayer
         yield return Leave();
     }
 
+    void PhotographDescent(Transform model, string name)
+    {
+        var camera = Camera.main.transform;
+        var position = camera.localPosition;
+        var rotation = camera.localRotation;
+        camera.position = model.position + new Vector3(1.40f, .85f, 1.10f);
+        camera.LookAt(model.position + Vector3.up * .65f);
+        try { SaveBackgroundFrame(ResultPath(name + ".png")); }
+        finally { camera.SetLocalPositionAndRotation(position, rotation); }
+    }
+
+    IEnumerator ObservePlayerDescent(bool impaired)
+    {
+        // Drive the player's controller down real treads and feed its poses to a second view
+        // at the Steam presence cadence. The local controller already supplies the collision body.
+        var player = FindAnyObjectByType<FirstPersonController>();
+        var body = player.GetComponent<CharacterController>();
+        player.enabled = false;
+        body.enabled = false;
+        float feet = body.center.y - body.height * .5f;
+        player.transform.SetPositionAndRotation(new Vector3(-5.72f, ShopDecks[2] - feet + .05f, 1.45f), Quaternion.identity);
+        body.enabled = true;
+        Physics.SyncTransforms();
+        var observed = new GameObject("Observed room member");
+        var motion = new CoopRemoteMotion();
+        float next = Time.time + CoopRemoteMotion.SendInterval;
+        uint sequence = 1;
+        motion.Receive(observed.transform, player.transform.position, 0, Time.time, sequence);
+        var packets = new List<(float due, uint sequence, Vector3 position)>();
+        int dropped = 0, stale = 0;
+        void UpdateObserver()
+        {
+            float now = Time.time;
+            if (now >= next)
+            {
+                next += CoopRemoteMotion.SendInterval;
+                sequence++;
+                if (impaired && sequence % 9 == 0) dropped++;
+                else
+                {
+                    float delay = !impaired ? 0f : sequence % 13 == 4 ? .235f : sequence % 3 == 0 ? .13f : .075f;
+                    packets.Add((now + delay, sequence, player.transform.position));
+                }
+            }
+            for (int i = 0; i < packets.Count;)
+            {
+                var packet = packets[i];
+                if (packet.due > now) { i++; continue; }
+                if (!motion.Accepts(packet.sequence)) stale++;
+                motion.Receive(observed.transform, packet.position, 0, now, packet.sequence);
+                packets.RemoveAt(i);
+            }
+            motion.Render(observed.transform, now);
+        }
+        var view = observed.AddComponent<CoopAvatarView>();
+        view.Configure(CoopAppearance.Encode(2, 0), feet);
+        observed.GetComponent<CapsuleCollider>().enabled = false;
+        var placement = view.Model.GetComponentInChildren<CoopFootPlacement>();
+        float elapsed = 0f, distance = 0f;
+        int grounded = 0, frames = 0, photos = 0;
+        float pause = 0f, longestPause = 0f, maxFrame = 0f;
+        float originalDelta = Time.captureDeltaTime;
+        Time.captureDeltaTime = 1f / 60f;
+        try
+        {
+            while (player.transform.position.z < 8.05f)
+            {
+                float dt = Mathf.Min(Time.deltaTime, 1f / 30f);
+                var before = player.transform.position;
+                player.ApplyMoveInput(0f, 1f, dt);
+                float priorZ = observed.transform.position.z;
+                UpdateObserver();
+                yield return null;
+                if (before.y + feet > ShopDecks[2] - 1f || before.y + feet < ShopDecks[1] + 1f) continue;
+                elapsed += dt;
+                distance += player.transform.position.z - before.z;
+                frames++;
+                float advance = observed.transform.position.z - priorZ;
+                Check(advance >= -.001f, "remote player moved backwards on descent");
+                maxFrame = Mathf.Max(maxFrame, advance);
+                pause = advance < .001f ? pause + dt : 0f;
+                longestPause = Mathf.Max(longestPause, pause);
+                if (!placement.FeetReleased) grounded++;
+                else if (frames - grounded <= 4)
+                {
+                    var root = view.Model.transform.position;
+                    var area = FindAnyObjectByType<ShopDogArea>();
+                    area.TryFootHeight(root, root.y, out float centre);
+                    area.TryFootHeight(root - Vector3.forward * .30f, root.y, out float rear);
+                    Record($"released on tread: view={root:F3}, centre={centre:F3}, rear={rear:F3}");
+                }
+                if (photos < 2 && distance > .50f + photos * .75f)
+                {
+                    var visualFeet = view.Model.transform.position;
+                    bool hit = FindAnyObjectByType<ShopDogArea>().TryFootHeight(visualFeet, visualFeet.y, out float support);
+                    Record($"descent sample body={player.transform.position:F3} view={visualFeet:F3} floor={support:F3} hit={hit} released={placement.FeetReleased}");
+                    PhotographDescent(view.Model.transform, (impaired ? "delayed-player-descent-" : "player-descent-") + ++photos);
+                }
+            }
+            Check(Mathf.Abs(body.bounds.min.y - ShopDecks[1]) < .24f && elapsed > 0f && photos == 2, "player walked down to second landing");
+            float speed = distance / elapsed;
+            Check(Mathf.Abs(speed - player.WalkingSpeed) < player.WalkingSpeed * .10f && grounded == frames,
+                $"observed controller descent {speed:F2} m/s; foot IK grounded {grounded}/{frames}");
+            for (int i = 0; i < 50; i++) { UpdateObserver(); yield return null; }
+            Check(Vector3.Distance(observed.transform.position, player.transform.position) < .015f,
+                "observer came to rest on the landing");
+            Check(maxFrame < player.WalkingSpeed * 2f / 60f && longestPause < .13f &&
+                (!impaired || (dropped > 0 && stale > 0)), "remote descent jitter or missing fault injection");
+            Record($"player horizontal descent {speed:F2} m/s; grounded {grounded}/{frames}; impaired={impaired}, dropped={dropped}, stale={stale}, longest pause {longestPause:F3}s, largest frame {maxFrame:F3}m");
+        }
+        finally
+        {
+            Time.captureDeltaTime = originalDelta;
+            Destroy(observed);
+        }
+    }
+
     IEnumerator GalleryPassing()
     {
         BeginPhase("bot right of way and gallery shelf clearance", 160);
@@ -159,17 +276,51 @@ public partial class CoopShopQaPlayer
                 end = new Vector3(-8.12f,y,6.9f);
             }
             Check(area.TryApproach(start,1.3f,out start) && area.TryApproach(end,1.3f,out end), "both aisle endpoints");
+            if (floor == 2)
+            {
+                // Measure ordinary walking before the separate two-way test asks this bot to yield.
+                Check(b.Warp(end), "place descending bot");
+                b.transform.SetPositionAndRotation(b.nextPosition, Quaternion.LookRotation(Vector3.forward));
+                Check(manager.QaWalk(4, start), "bot descends the clear staircase");
+                float seconds = 0f, metres = 0f, began = Time.time;
+                while ((b.transform.position - start).sqrMagnitude > .16f)
+                {
+                    var before = b.transform.position;
+                    yield return null;
+                    Check(Time.time - began < 15f, "solo descent stalled");
+                    if (before.y >= end.y - .9f || before.y <= start.y + .9f) continue;
+                    metres += b.transform.position.z - before.z;
+                    seconds += Time.deltaTime;
+                }
+                float speed = seconds > 0f ? metres / seconds : 0f;
+                Record($"bot on clear stairs {metres:F2}m in {seconds:F2}s, horizontal speed {speed:F2} vs {playerSpeed:F2} m/s");
+                Check(Mathf.Abs(speed - playerSpeed) < playerSpeed * .10f, $"bot on clear stairs {speed:F2} m/s");
+            }
             Check(a.Warp(start) && b.Warp(end), "place peers on walkway");
             a.transform.position=a.nextPosition; b.transform.position=b.nextPosition;
             Vector3 line = Vector3.ProjectOnPlane(end-start,Vector3.up).normalized;
             a.transform.rotation=Quaternion.LookRotation(line); b.transform.rotation=Quaternion.LookRotation(-line);
             Check(manager.QaWalk(3,end) && manager.QaWalk(4,start),"opposed walking tasks");
             float min=100, startTime=Time.time, distance=0, duration=0;
+            float descentDistance = 0f, descentTime = 0f;
+            bool photographed = false;
             int yields=manager.QaPasses;
             while ((a.transform.position-end).sqrMagnitude>.16f || (b.transform.position-start).sqrMagnitude>.16f)
             {
                 var p=a.transform.position;
+                var before=b.transform.position;
                 yield return null;
+                var downhill = b.transform.position - before;
+                if (floor == 2 && before.y < end.y - .9f && before.y > start.y + .9f && downhill.y < -.0001f && downhill.z > 0f)
+                {
+                    descentDistance += downhill.z;
+                    descentTime += Time.deltaTime;
+                    if (!photographed && descentDistance > .3f)
+                    {
+                        PhotographDescent(b.GetComponent<CoopAvatarView>().Model.transform, "bot-descent");
+                        photographed = true;
+                    }
+                }
                 var delta=a.transform.position-p;
                 min=Mathf.Min(min,Vector3.ProjectOnPlane(a.transform.position-b.transform.position,Vector3.up).magnitude);
                 float walked=Vector3.Dot(a.transform.position-start,line);
@@ -177,6 +328,12 @@ public partial class CoopShopQaPlayer
                 Check(Time.time-startTime<26f, $"pass stalled floor {floor}, {a.transform.position:F2} toward {end:F2} ({a.hasPath}/{a.isStopped}), {b.transform.position:F2} toward {start:F2} ({b.hasPath}/{b.isStopped}), yields {manager.QaPasses-yields}");
             }
             Check(manager.QaPasses>yields && min>.57f,"separate bodies and a yielding peer on floor "+floor+" minimum="+min);
+            if (floor == 2)
+            {
+                float speed = descentTime > 0f ? descentDistance / descentTime : 0f;
+                Check(photographed, "opposing stair traffic captured");
+                Record($"yielding bot horizontal descent {speed:F2} m/s");
+            }
             if(floor>2)
             {
                 Check(duration>0 && Mathf.Abs(distance/duration-playerSpeed)<playerSpeed*.15f, "measured pace "+distance/duration+" vs "+playerSpeed);
@@ -194,6 +351,8 @@ public partial class CoopShopQaPlayer
             }
             Record($"floor {floor}, closest {min:F2} m, elapsed {Time.time-startTime:F1} s, yields {manager.QaPasses-yields}, straight pace {(duration>0?distance/duration:0):F2} vs player {playerSpeed:F2}");
         }
+        yield return ObservePlayerDescent(false);
+        yield return ObservePlayerDescent(true);
         var pack = FindObjectsByType<WorldBoosterPack>().First(p => p.State == WorldBoosterPack.PackState.World && p.transform.position.y < 1);
         Check(room.BotLayout.PackId(pack,out var packId) && area.TryApproach(pack.transform.position,1.65f,out var stand) &&
             peers[2].Warp(stand), "bot starts near a sealed pack");

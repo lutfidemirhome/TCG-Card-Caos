@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using UnityEngine;
 
 // Changes only the visual pose. Navigation, network positions and the first-person player remain independent.
@@ -28,20 +27,18 @@ public sealed class CoopFootPlacement : MonoBehaviour
 
     Animator rig;
     ShopDogArea shop;
-    readonly RaycastHit[] hits = new RaycastHit[8];
-    readonly Dictionary<Collider, bool> supports = new Dictionary<Collider, bool>();
-    int groundMask;
     Foot left, right;
     Vector3 lastRoot, heading, uphill;
     float lastSampleTime, floorHeight, stairBlend, pelvisOffset;
-    bool hasFloor, climbing, leftSupports;
+    bool hasFloor, stepping, steppingDown, leftSupports;
     float nextLookAhead, approachGrade, stepDistance, stepTravel;
     Vector3 swingFrom, swingTo, plannedHeading;
 
-    // One tread on the shop staircase covers roughly 22 cm horizontally, compared with
-    // the walk clip's 80–90 cm. Shorten both its stride and the animation clock's distance per step.
+    // Match the walk clip to one or two 22 cm treads per change of support.
     const float StairStride = .255f;
-    public float StepLengthScale => Mathf.Lerp(1f, StairStride, stairBlend);
+    const float TreadDepth = .22f;
+    float stride = TreadDepth, stepSpeed;
+    public float StepLengthScale => Mathf.Lerp(1f, StairStride * (stepping ? stride / TreadDepth : 1f), stairBlend);
     public bool FeetReleased { get; private set; }
 
     void Awake()
@@ -55,7 +52,6 @@ public sealed class CoopFootPlacement : MonoBehaviour
         CaptureFlatSole(ref left);
         CaptureFlatSole(ref right);
         shop = FindAnyObjectByType<ShopDogArea>();
-        groundMask = CoopActorCollision.EnvironmentMask(Physics.DefaultRaycastLayers & ~CardLayers.WorldCardMask);
     }
 
     Foot Measure(HumanBodyBones thighBone, HumanBodyBones shinBone, HumanBodyBones ankleBone, HumanBodyBones toeBone, float bottom)
@@ -94,8 +90,9 @@ public sealed class CoopFootPlacement : MonoBehaviour
             try
             {
                 renderer.BakeMesh(shoe, false);
+                // BakeMesh already accounts for this imported skeleton's scale. Apply only its world pose.
                 Vector3[] points = shoe.vertices;
-                for (int i = 0; i < points.Length; i++) points[i] = renderer.transform.TransformPoint(points[i]);
+                for (int i = 0; i < points.Length; i++) points[i] = renderer.transform.position + renderer.transform.rotation * points[i];
                 MeasureSole(ref left, right.ankle.position, points);
                 MeasureSole(ref right, left.ankle.position, points);
             }
@@ -160,7 +157,7 @@ public sealed class CoopFootPlacement : MonoBehaviour
         // Humanoid ankle IK does not control the separate toe joint. During
         // support its free toe-off curve would curl a rigid sneaker off the tread.
         foot.toe.rotation = Quaternion.Slerp(foot.toe.rotation, foot.ankle.rotation * foot.toeFromAnkle,
-            stairBlend * (climbing ? 1f : .88f));
+            stairBlend * (stepping ? 1f : .88f));
     }
 
     void OnAnimatorIK(int layer)
@@ -172,13 +169,13 @@ public sealed class CoopFootPlacement : MonoBehaviour
         bool reset = lastSampleTime == 0f || Time.time - lastSampleTime > .15f || travel.sqrMagnitude > .5f;
         lastSampleTime = Time.time;
         lastRoot = root;
-        if (reset || FeetReleased || travel.sqrMagnitude > .000001f)
+        if (reset || FeetReleased || travel.sqrMagnitude > 1e-10f)
             hasFloor = TryGround(root, root.y, out floorHeight);
 
         float rise = travel.y;
         travel.y = 0f;
         float distance = travel.magnitude;
-        Vector3 direction = distance > .001f ? travel / distance : Vector3.zero;
+        Vector3 direction = distance > dt * .03f ? travel / distance : Vector3.zero;
         if (!left.calibrated) CalibrateGoal(ref left, AvatarIKGoal.LeftFoot);
         if (!right.calibrated) CalibrateGoal(ref right, AvatarIKGoal.RightFoot);
         bool wasReleased = FeetReleased;
@@ -187,12 +184,14 @@ public sealed class CoopFootPlacement : MonoBehaviour
         {
             left.sampled = right.sampled = left.planted = right.planted = false;
             stairBlend = pelvisOffset = approachGrade = nextLookAhead = 0f;
-            climbing = false;
+            stepping = false;
+            stepSpeed = 0f;
             heading = transform.forward;
         }
-        if (!FeetReleased && distance > .001f && !reset)
+        if (!FeetReleased && direction != Vector3.zero && !reset)
         {
             heading = direction;
+            stepSpeed = Mathf.Lerp(stepSpeed, distance / dt, 1f - Mathf.Exp(-dt / .075f));
             if (Time.time >= nextLookAhead)
             {
                 nextLookAhead = Time.time + .09f;
@@ -220,7 +219,7 @@ public sealed class CoopFootPlacement : MonoBehaviour
         float floorOffset = hasFloor && !FeetReleased ? Mathf.Clamp(floorHeight - root.y, -.09f, .05f) : 0f;
         if (stairBlend <= .001f || FeetReleased)
         {
-            climbing = false;
+            stepping = false;
             left.sampled = right.sampled = left.planted = right.planted = false;
             Release(AvatarIKGoal.LeftFoot, AvatarIKHint.LeftKnee);
             Release(AvatarIKGoal.RightFoot, AvatarIKHint.RightKnee);
@@ -230,15 +229,16 @@ public sealed class CoopFootPlacement : MonoBehaviour
         }
 
         bool l, r;
-        if (Vector3.Dot(heading, uphill) > .60f && Vector3.Dot(heading, transform.forward) > .5f)
+        float gradeDirection = Vector3.Dot(heading, uphill);
+        if (Mathf.Abs(gradeDirection) > .60f && Vector3.Dot(heading, transform.forward) > .5f)
         {
-            PlanClimb(root, distance);
+            PlanSteps(root, distance, gradeDirection < 0f);
             l = r = true;
         }
         else
         {
-            if (climbing) left.sampled = right.sampled = left.planted = right.planted = false;
-            climbing = false;
+            if (stepping) left.sampled = right.sampled = left.planted = right.planted = false;
+            stepping = false;
             l = PlanFoot(ref left, right, AvatarIKGoal.LeftFoot, root, distance / dt);
             r = PlanFoot(ref right, left, AvatarIKGoal.RightFoot, root, distance / dt);
         }
@@ -256,24 +256,25 @@ public sealed class CoopFootPlacement : MonoBehaviour
         Solve(right, r, AvatarIKGoal.RightFoot, AvatarIKHint.RightKnee, .025f);
     }
 
-    void PlanClimb(Vector3 root, float distance)
+    void PlanSteps(Vector3 root, float distance, bool descending)
     {
-        if (!climbing || Vector3.Dot(heading, plannedHeading) < .65f)
+        if (!stepping || descending != steppingDown || Vector3.Dot(heading, plannedHeading) < .65f)
         {
-            climbing = true;
+            stepping = true;
+            steppingDown = descending;
             left.contact = InitialContact(left, AvatarIKGoal.LeftFoot, root);
             right.contact = InitialContact(right, AvatarIKGoal.RightFoot, root);
             leftSupports = Vector3.Dot(left.contact - right.contact, heading) >= 0f;
             BeginStep(root);
         }
-        else if (stepTravel >= stepDistance && distance > .001f)
+        else if (stepTravel >= stepDistance && distance > Time.deltaTime * .03f)
         {
             if (leftSupports) right.contact = swingTo; else left.contact = swingTo;
             leftSupports = !leftSupports;
             BeginStep(root);
         }
         // Finish a suspended step if a peer stops in the middle of the staircase.
-        stepTravel = Mathf.Min(stepDistance, stepTravel + (distance > .001f ? distance : Time.deltaTime * .36f));
+        stepTravel = Mathf.Min(stepDistance, stepTravel + (distance > Time.deltaTime * .03f ? distance : Time.deltaTime * .36f));
         float phase = stepTravel / stepDistance;
         if (leftSupports)
         {
@@ -302,7 +303,10 @@ public sealed class CoopFootPlacement : MonoBehaviour
         plannedHeading = heading;
         swingFrom = moving.contact;
         float lane = Vector3.Dot(moving.thigh.position - root, transform.right);
-        Vector3 nominal = root + heading * .32f + transform.right * lane;
+        // A peer at full walking speed covers two narrow treads in a step.
+        // Choose the stride only at weight transfer, keeping the planted shoe fixed between samples.
+        stride = steppingDown ? Mathf.Lerp(TreadDepth, 2f * TreadDepth, Mathf.InverseLerp(1f, 2.7f, stepSpeed)) : TreadDepth;
+        Vector3 nominal = root + heading * (stride + .10f) + transform.right * lane;
         // Search once per step for the next reachable tread, with room for the ball of the foot.
         // The supporting leg will stay at this exact world position for the entire next step.
         swingTo = nominal;
@@ -311,17 +315,17 @@ public sealed class CoopFootPlacement : MonoBehaviour
         {
             Vector3 candidate = nominal + heading * (i * .022f);
             float run = Vector3.Dot(candidate - supporting.contact, heading);
-            if (run < .105f || run > .37f || !FlatSupport(moving, candidate, root.y, out float y)) continue;
+            if (run < .105f || run > stride + .15f || !FlatSupport(moving, candidate, root.y, out float y)) continue;
             Vector3 toeAxis = transform.TransformDirection(moving.toeAxis);
             if (!TryGround(candidate + toeAxis * .11f, root.y, out float ball)) continue;
             // A rigid sole can overhang the open side. Its outer front corner must not extend
             // under the next, higher nosing when the shoe rolls into the loaded pose.
             float intrusion = TryGround(candidate + toeAxis * moving.toeReach + uphill * .015f, root.y, out float nose)
                 ? Mathf.Max(0f, nose - ball - .08f) : 0f;
-            float rise = y - supporting.contact.y;
-            if (rise < -.12f || rise > .39f) continue;
-            float cost = Mathf.Abs(run - .22f) + .6f * Mathf.Abs(Vector3.Dot(candidate - nominal, heading))
-                + .85f * Mathf.Abs(rise - .245f) + 2.8f * Mathf.Max(0f, y - moving.bottom - ball - .075f) + 12f * intrusion;
+            float rise = (y - supporting.contact.y) * (steppingDown ? -1f : 1f);
+            if (rise < -.12f || rise > stride * (.245f / TreadDepth) + .15f) continue;
+            float cost = Mathf.Abs(run - stride) + .6f * Mathf.Abs(Vector3.Dot(candidate - nominal, heading))
+                + .85f * Mathf.Abs(rise - stride * (.245f / TreadDepth)) + 2.8f * Mathf.Max(0f, y - moving.bottom - ball - .075f) + 12f * intrusion;
             if (cost >= best) continue;
             best = cost;
             candidate.y = y;
@@ -329,11 +333,11 @@ public sealed class CoopFootPlacement : MonoBehaviour
         }
         if (float.IsPositiveInfinity(best))
         {
-            swingTo = supporting.contact + heading * .22f + transform.right *
+            swingTo = supporting.contact + heading * stride + transform.right *
                 Vector3.Dot(moving.thigh.position - supporting.thigh.position, transform.right);
             if (FlatSupport(moving, swingTo, root.y, out float y)) swingTo.y = y;
         }
-        stepDistance = Mathf.Clamp(Vector3.Dot(swingTo - root, heading) - .10f, .13f, .32f);
+        stepDistance = Mathf.Clamp(Vector3.Dot(swingTo - root, heading) - .10f, stride - .09f, stride + .10f);
         stepTravel = 0f;
     }
 
@@ -360,23 +364,34 @@ public sealed class CoopFootPlacement : MonoBehaviour
 
     void Swing(ref Foot foot, float phase)
     {
-        float travel = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.20f, .97f, phase));
-        float lift = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(phase / .73f));
+        // In descent the heel must clear the upper edge before weight moves onto the lower tread.
+        float travel = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(steppingDown ? 0f : .20f, .97f, phase));
+        float lift = Mathf.SmoothStep(0f, 1f, steppingDown ? Mathf.InverseLerp(.16f, 1f, phase) : Mathf.Clamp01(phase / .73f));
+        if (steppingDown)
+            lift = Mathf.Lerp(lift, phase, Mathf.InverseLerp(TreadDepth, 2f * TreadDepth, stride) * .8f);
         float arc = Mathf.Sin(Mathf.PI * phase);
         foot.target = Vector3.Lerp(swingFrom, swingTo, travel);
-        foot.target.y = Mathf.Lerp(swingFrom.y, swingTo.y, lift) + .066f * arc;
+        foot.target.y = Mathf.Lerp(swingFrom.y, swingTo.y, lift) + (steppingDown ? .04f : .066f) * arc;
         foot.planted = phase >= .95f;
         foot.contactWeight = Mathf.Lerp(.18f, 1f, Mathf.InverseLerp(.7f, 1f, phase));
         foot.supportHeight = Mathf.Lerp(swingFrom.y, swingTo.y, phase) - foot.bottom;
         var flat = transform.rotation * foot.flatAnkle * Quaternion.Inverse(foot.ankleFromGoal);
         // A small toe lift accompanies the climb. Yaw and roll remain those of the character's shoe.
-        foot.rotation = Quaternion.AngleAxis(-7f * arc, transform.right) * flat;
+        foot.rotation = Quaternion.AngleAxis((steppingDown ? 5f : -7f) * arc, transform.right) * flat;
     }
 
     bool IsAboveSupport(Vector3 root, Vector3 direction, float verticalSpeed, bool wasReleased)
     {
+        float clearance = hasFloor ? root.y - floorHeight : float.PositiveInfinity;
+        // The capsule and its skin extend behind its centre. On the shop's open stairs the
+        // centre can be over the lower tread (or a gap) while the rear still bears the load.
+        Vector3 along = direction != Vector3.zero ? direction : heading;
+        if (clearance > .10f && verticalSpeed <= .6f && along != Vector3.zero &&
+            TryGround(root - along * .30f, root.y, out float rear) && root.y - rear <= .23f && rear - root.y < .25f &&
+            (hasFloor ? rear - floorHeight > .08f :
+                TryGround(root + along * .13f, root.y, out float front) && rear - front > .08f))
+            return false;
         if (!hasFloor) return true;
-        float clearance = root.y - floorHeight;
         if (wasReleased) return clearance > .10f || verticalSpeed > .6f;
         if (clearance > .36f) return true;
         if (clearance < .10f || verticalSpeed < 2f) return false;
@@ -538,18 +553,5 @@ public sealed class CoopFootPlacement : MonoBehaviour
     }
 
     bool TryGround(Vector3 point, float rootY, out float height)
-    {
-        point.y = rootY + .78f;
-        int count = Physics.RaycastNonAlloc(point, Vector3.down, hits, 1.55f, groundMask, QueryTriggerInteraction.Ignore);
-        height = float.NegativeInfinity;
-        for (int i = 0; i < count; i++)
-        {
-            var hit = hits[i];
-            if (hit.normal.y < .65f || hit.point.y <= height) continue;
-            if (!supports.TryGetValue(hit.collider, out bool walkable))
-                supports.Add(hit.collider, walkable = shop.IsFootSupport(hit.collider));
-            if (walkable) height = hit.point.y;
-        }
-        return height > float.NegativeInfinity;
-    }
+        => shop.TryFootHeight(point, rootY, out height);
 }

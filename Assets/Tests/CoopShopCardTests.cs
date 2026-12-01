@@ -1251,6 +1251,48 @@ public class CoopShopCardTests
         }
     }
 
+    [UnityEngine.TestTools.UnityTest]
+    public System.Collections.IEnumerator FullSendQueueRetriesSkipSnapshotAndLiveChangeInOrder()
+    {
+        var refused = new HashSet<(CoopCardAction, uint)>();
+        var accepted = new List<CoopCardMessage>();
+        bool Enqueue(ulong _, CoopCardMessage message)
+        {
+            if (refused.Add((message.Action, message.Revision))) return false;
+            accepted.Add(message);
+            return true;
+        }
+        session = new CoopShopCards(Host, Host, new[] { Host, Guest }, (_, m) => delivered.Add(m),
+            _ => root.transform, trySendCatchup: Enqueue);
+        var commit = typeof(CoopShopCards).GetMethod("Commit", BindingFlags.NonPublic | BindingFlags.Instance,
+            null, new[] { typeof(CoopCardMessage) }, null);
+        var move = new CoopCardMessage { Action = CoopCardAction.Ground, Card = Id(first), Rotation = Quaternion.identity };
+        for (int i = 0; i < 535; i++) commit.Invoke(session, new object[] { move });
+        var sync = new CoopCardMessage { Action = CoopCardAction.Sync, Card = Guid.NewGuid() };
+        session.Receive(Guest, sync);
+        session.Tick();
+        Assert.That(accepted, Is.Empty);
+        yield return new WaitForSecondsRealtime(.07f);
+        session.Tick();
+        var skip = accepted.Single();
+        Assert.That(skip.Action, Is.EqualTo(CoopCardAction.SnapshotSkip));
+        Assert.That(skip.Request, Is.EqualTo(534));
+        sync.Revision = skip.Request;
+        session.Receive(Guest, sync);
+        session.Tick();
+        Assert.That(accepted.Count, Is.EqualTo(1));
+        yield return new WaitForSecondsRealtime(.07f);
+        session.Tick();
+        Assert.That(accepted[1].Revision, Is.EqualTo(535));
+        Assert.That(accepted[1].Snapshot, Is.EqualTo(1));
+        commit.Invoke(session, new object[] { move });
+        session.Tick();
+        yield return new WaitForSecondsRealtime(.07f);
+        session.Tick();
+        Assert.That(accepted.Select(m => m.Revision), Is.EqualTo(new uint[] { 0, 535, 536 }));
+        Assert.That(accepted[2].Snapshot, Is.Zero);
+    }
+
     [Test]
     public void LongSessionRepairsMissingSnapshotBeforeGoingLive()
     {

@@ -1,6 +1,72 @@
 using System.Collections.Generic;
 using UnityEngine;
 
+// The observer interpolates between the positions received from a room member.
+public sealed class CoopRemoteMotion
+{
+    public const float SendInterval = .1f;
+    const float DisplayDelay = .16f;
+    struct Sample
+    {
+        public Vector3 position;
+        public Quaternion rotation;
+        public float time;
+    }
+
+    readonly List<Sample> poses = new List<Sample>(8);
+    uint lastSequence;
+    float lastArrival, lastRender, displayTime;
+    public bool Accepts(uint sequence) => poses.Count == 0 || unchecked((int)(sequence - lastSequence)) > 0;
+
+    public void Receive(Transform body, Vector3 position, float yaw, float now, uint sequence)
+    {
+        if (!Accepts(sequence)) return;
+        var pose = new Sample { position = position, rotation = Quaternion.Euler(0f, yaw, 0f), time = now };
+        if (poses.Count == 0 || (position - poses[poses.Count - 1].position).sqrMagnitude > 16f)
+        {
+            poses.Clear();
+            body.SetPositionAndRotation(position, pose.rotation);
+            displayTime = now - DisplayDelay;
+            lastRender = now;
+        }
+        else if (now - lastArrival > .6f)
+        {
+            // Ease out of a stalled connection from the last pose that was actually displayed.
+            poses.Clear();
+            displayTime = now - DisplayDelay;
+            lastRender = now;
+            poses.Add(new Sample { position = body.position, rotation = body.rotation, time = now - DisplayDelay });
+        }
+        else
+        {
+            float previous = poses[poses.Count - 1].time;
+            uint intervals = unchecked(sequence - lastSequence);
+            float expected = previous + SendInterval * intervals;
+            // Preserve the spacing of packets delivered together. Gently follow a slower sender's clock.
+            pose.time = Mathf.Max(previous + .01f, Mathf.Clamp(Mathf.Lerp(expected, now, .16f), now - .12f, now + .12f));
+            if (poses.Count == 8) poses.RemoveAt(0);
+        }
+        poses.Add(pose);
+        lastSequence = sequence;
+        lastArrival = now;
+    }
+
+    public void Render(Transform body, float now)
+    {
+        if (poses.Count == 0) return;
+        // When the buffer runs dry, pause its clock as well as the avatar. Resume
+        // from the displayed position instead of jumping ahead by the duration of the outage.
+        float available = Mathf.Min(now - DisplayDelay, poses[poses.Count - 1].time);
+        displayTime = Mathf.MoveTowards(displayTime, Mathf.Max(displayTime, available), Mathf.Max(0f, now - lastRender) * 1.25f);
+        lastRender = now;
+        while (poses.Count > 1 && poses[1].time <= displayTime) poses.RemoveAt(0);
+        var a = poses[0];
+        var b = poses.Count > 1 ? poses[1] : a;
+        float t = Mathf.InverseLerp(a.time, b.time, displayTime);
+        body.SetPositionAndRotation(Vector3.Lerp(a.position, b.position, t), Quaternion.Slerp(a.rotation, b.rotation, t));
+    }
+}
+
 // In the shop the avatar also carries the remote player's collision capsule.
 [DefaultExecutionOrder(60)]
 public sealed class CoopAvatarView : MonoBehaviour

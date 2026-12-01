@@ -277,10 +277,15 @@ public class FirstPersonController : MonoBehaviour
             input.Normalize();
 
         float speed = CurrentMoveSpeed;
-        Vector3 move = (transform.right * input.x + transform.forward * input.z) * speed;
+        Vector3 direction = transform.right * input.x + transform.forward * input.z;
+        Vector3 move = direction * speed;
 
         if (_controller.isGrounded && _verticalVelocity < 0f)
+        {
             _verticalVelocity = -2f;
+            if (CoopSession.InShop && !_jumpInProgress && ShopDogArea.IsDescendingStairs(_controller.bounds, direction))
+                _verticalVelocity = -Mathf.Max(2f, move.magnitude * 1.35f);
+        }
 
         _verticalVelocity += gravity * deltaTime;
         move.y = _verticalVelocity;

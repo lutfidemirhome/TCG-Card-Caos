@@ -18,6 +18,33 @@ public partial class CoopShopQaPlayer
     readonly FileStream[] writers = new FileStream[5], readers = new FileStream[5];
     readonly byte[] packetBytes = new byte[MessageSize];
     double firstSnapshotAt;
+    bool rejectedSnapshot, rejectedLive, awaitingRetry;
+    CoopCardMessage rejectedMessage;
+    bool TrySendShopReplay(ulong to, CoopCardMessage message)
+    {
+        if (mode == "dense-join" && peer == 1 && to == 4)
+        {
+            if (awaitingRetry)
+            {
+                Check(message.Action == rejectedMessage.Action && message.Revision == rejectedMessage.Revision &&
+                    message.Card == rejectedMessage.Card && message.Request == rejectedMessage.Request,
+                    "host skipped a reliable update after queue rejection");
+                awaitingRetry = false;
+            }
+            else if ((message.Snapshot != 0 && !rejectedSnapshot) ||
+                (message.Snapshot == 0 && message.Action != CoopCardAction.SnapshotSkip && !rejectedLive))
+            {
+                if (message.Snapshot != 0) rejectedSnapshot = true; else rejectedLive = true;
+                rejectedMessage = message;
+                awaitingRetry = true;
+                Record($"peer 4 queue temporarily full for {message.Action} revision {message.Revision}, snapshot={message.Snapshot}");
+                return false;
+            }
+        }
+        Send(to, message);
+        return true;
+    }
+
     void WriteShopPacket(int to, CoopCardMessage message)
     {
         writers[to] ??= new FileStream(ResultPath($"link-{peer}-{to}.bin"), FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite);
@@ -176,6 +203,7 @@ public partial class CoopShopQaPlayer
             yield return VerifyDenseDisplays(int.Parse(File.ReadAllText(ResultPath("host-loaded"))) + 2, plan, "late-join");
             if (peer == 1)
             {
+                Check(rejectedSnapshot && rejectedLive && !awaitingRetry, "both refused packets reached late guest on retry");
                 var lastPack = FindObjectsByType<WorldBoosterPack>().Single();
                 StandNear(lastPack.transform.position);
                 Check(localHand.TryPickupPack(lastPack), "pick up last pack");

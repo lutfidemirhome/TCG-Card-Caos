@@ -40,6 +40,8 @@ public sealed class ShopDogArea : MonoBehaviour
     Animation _dogAnimation;
     bool _started;
     static ShopDogArea roomArea;
+    readonly RaycastHit[] footHits = new RaycastHit[8];
+    readonly Dictionary<Collider, bool> footSupports = new Dictionary<Collider, bool>();
     ShopDogController dogController;
     Renderer[] dogRenderers;
     bool haveReplica;
@@ -333,6 +335,33 @@ public sealed class ShopDogArea : MonoBehaviour
     {
         return surface && ((additionalWalkableSurfaces != null && Array.IndexOf(additionalWalkableSurfaces, surface) >= 0)
             || IsWalkableRoot(surface.transform));
+    }
+
+    internal bool TryFootHeight(Vector3 point, float feetY, out float height)
+    {
+        point.y = feetY + .78f;
+        int mask = CoopActorCollision.EnvironmentMask(Physics.DefaultRaycastLayers & ~CardLayers.WorldCardMask);
+        int count = Physics.RaycastNonAlloc(point, Vector3.down, footHits, 1.55f, mask, QueryTriggerInteraction.Ignore);
+        height = float.NegativeInfinity;
+        for (int i = 0; i < count; i++)
+        {
+            var hit = footHits[i];
+            if (hit.normal.y < .65f || hit.point.y <= height) continue;
+            if (!footSupports.TryGetValue(hit.collider, out bool walkable))
+                footSupports.Add(hit.collider, walkable = IsFootSupport(hit.collider));
+            if (walkable) height = hit.point.y;
+        }
+        return height > float.NegativeInfinity;
+    }
+
+    internal static bool IsDescendingStairs(Bounds capsule, Vector3 direction)
+    {
+        if (!roomArea || direction.sqrMagnitude < .0001f) return false;
+        direction.Normalize();
+        var feet = new Vector3(capsule.center.x, capsule.min.y, capsule.center.z);
+        return roomArea.TryFootHeight(feet - direction * .18f, feet.y, out float behind)
+            && roomArea.TryFootHeight(feet + direction * .28f, feet.y, out float ahead)
+            && behind - ahead > .08f;
     }
 
     bool IsWalkableRoot(Transform item)

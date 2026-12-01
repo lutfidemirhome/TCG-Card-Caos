@@ -30,6 +30,7 @@ public sealed partial class CoopShopCards
 
     void SendCatchup(ulong peer, ReplayCursor cursor)
     {
+        if (Time.unscaledTime < cursor.RetryAfter) return;
         if (revision - Math.Max(cursor.SnapshotEnd, cursor.Acknowledged) > CompactAfter * 8)
         {
             cursor.Sent = cursor.Acknowledged;
@@ -38,6 +39,8 @@ public sealed partial class CoopShopCards
         int budget = cursor.Sent < cursor.SnapshotEnd ? 24 : 16;
         while (budget-- > 0 && cursor.Sent < revision && cursor.Sent - cursor.Acknowledged < ReplayWindow)
         {
+            CoopCardMessage next;
+            uint sentThrough;
             if (cursor.Sent < cursor.SnapshotEnd)
             {
                 var snapshot = cursor.Snapshot;
@@ -46,25 +49,29 @@ public sealed partial class CoopShopCards
                 uint skipTo = cursor.SnapshotIndex < snapshot.Count ? snapshot[cursor.SnapshotIndex].Revision - 1 : cursor.SnapshotEnd;
                 if (skipTo > cursor.Sent)
                 {
-                    var jump = new CoopCardMessage { Action = CoopCardAction.SnapshotSkip, Card = cursor.Stream,
+                    next = new CoopCardMessage { Action = CoopCardAction.SnapshotSkip, Card = cursor.Stream,
                         Revision = cursor.Sent, Request = skipTo };
-                    cursor.Sent = skipTo;
-                    send(peer, jump);
+                    sentThrough = skipTo;
                 }
                 else
                 {
-                    var m = snapshot[cursor.SnapshotIndex++];
-                    m.Snapshot = 1;
-                    cursor.Sent = m.Revision;
-                    send(peer, m);
+                    next = snapshot[cursor.SnapshotIndex];
+                    next.Snapshot = 1;
+                    sentThrough = next.Revision;
                 }
             }
             else
             {
-                var m = history[(int)(cursor.Sent - historyBase)];
-                cursor.Sent = m.Revision;
-                send(peer, m);
+                next = history[(int)(cursor.Sent - historyBase)];
+                sentThrough = next.Revision;
             }
+            if (!trySendCatchup(peer, next))
+            {
+                // Steam can reject a reliable message when this peer's send buffer is full.
+                cursor.RetryAfter = Time.unscaledTime + .05f;
+                return;
+            }
+            cursor.Sent = sentThrough;
         }
     }
 

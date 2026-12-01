@@ -27,7 +27,7 @@ internal sealed class SteamCoopCards : IDisposable
         this.local = local;
         this.host = host;
         this.peers = peers;
-        card = new CoopShopCards(local, host, peers, Send, playerBody);
+        card = new CoopShopCards(local, host, peers, Send, playerBody, trySendCatchup: TrySend);
     }
 
     public void Tick()
@@ -61,15 +61,17 @@ internal sealed class SteamCoopCards : IDisposable
 
     static bool IsMotion(CoopCardAction action) => action == CoopCardAction.Motion || action == CoopCardAction.DogPose;
 
-    void Send(ulong target, CoopCardMessage message)
+    void Send(ulong target, CoopCardMessage message) => TrySend(target, message);
+
+    bool TrySend(ulong target, CoopCardMessage message)
     {
         SteamNetworkingIdentity peer = default;
         peer.SetSteamID64(target);
         Marshal.StructureToPtr(new Packet { Room = room, Message = message }, outgoing, false);
         bool motion = IsMotion(message.Action);
         int flags = motion ? Constants.k_nSteamNetworkingSend_Unreliable : Constants.k_nSteamNetworkingSend_Reliable;
-        SteamNetworkingMessages.SendMessageToUser(ref peer, outgoing, (uint)PacketSize,
-            flags | Constants.k_nSteamNetworkingSend_AutoRestartBrokenSession, motion ? MotionChannel : Channel);
+        return SteamNetworkingMessages.SendMessageToUser(ref peer, outgoing, (uint)PacketSize,
+            flags | Constants.k_nSteamNetworkingSend_AutoRestartBrokenSession, motion ? MotionChannel : Channel) == EResult.k_EResultOK;
     }
 
     public void Dispose()

@@ -304,6 +304,32 @@ public partial class CoopShopQaPlayer
         var hud = FindAnyObjectByType<InGameHudView>();
         string Counter(string label) => hud.transform.Find("Panel_TopLeft/" + label).GetComponent<TMP_Text>().text;
         Check(Counter("CardsValue") == "10260 / 10260" && Counter("ShelvesValue") == "186 / 186", "final visible HUD totals");
+        // Count each actual cabinet independently of the HUD totals. Keep the per-cabinet
+        // results so an incorrect language, missing variant or incomplete row can be located.
+        var audit = new List<string> { "Floor\tType\tCabinet\tSlots\tOccupied\tCorrect" };
+        int galleryCabinets = 0, galleryCards = 0;
+        void Audit(Component cabinet, string type, string name, int slots, int occupied, int correct)
+        {
+            Check(slots > 0 && occupied == slots && correct == slots, "incomplete cabinet " + name);
+            int floor = 1;
+            while (floor < ShopDecks.Length && cabinet.transform.position.y >= ShopDecks[floor] - .4f) floor++;
+            audit.Add($"{floor}\t{type}\t{name}\t{slots}\t{occupied}\t{correct}");
+        }
+        foreach (var shelf in FindObjectsByType<CardShelf>().OrderBy(s => s.CategoryId, StringComparer.Ordinal))
+        {
+            int correct = shelf.CountCorrectlyPlacedCards();
+            Audit(shelf, "TCG", shelf.CategoryId, shelf.CountPlaceableSlots(), shelf.CountOccupiedSlots(), correct);
+            if (shelf.GetComponentsInParent<Transform>().Any(t => t.name == "Japanese wall cabinets"))
+            {
+                galleryCabinets++;
+                galleryCards += correct;
+            }
+        }
+        foreach (var cabinet in FindObjectsByType<PsaCabinet>().OrderBy(c => c.name, StringComparer.Ordinal))
+            Audit(cabinet, "PSA", cabinet.name, cabinet.CountPlaceableSlots(), cabinet.CountOccupiedSlots(), cabinet.CountCorrectlyPlacedCards());
+        Check(audit.Count - 1 == 186 && galleryCabinets == 79 && galleryCards == 4780, "cabinet and Japanese gallery totals");
+        System.IO.File.WriteAllLines(ResultPath("cabinets.tsv"), audit);
+        Record($"Verified Japanese gallery: {galleryCabinets} cabinets and {galleryCards} correctly placed cards.");
         SaveBackgroundFrame(ResultPath("complete-shop.png"));
         Record($"Verified {seated.Count} unique occupied slots, {world.Count(c=>c.UsesPsaSlab)} PSA, no leftover cards or packs, visible ending. Per actor: " +
             string.Join(", ", seats.Select(s => $"{s.Id}={s.Placed} cards/{s.Packs} packs")));

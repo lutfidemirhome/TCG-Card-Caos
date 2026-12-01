@@ -429,9 +429,13 @@ public sealed class CoopBotShop : MonoBehaviour
             TurnTowards(body, motion.sqrMagnitude > .04f && turn < 55f ? motion : heading);
         }
 
-        float pace = b.WalkSpeed;
         float cornerPace = Mathf.Lerp(1f, .4f, Mathf.InverseLerp(25f, 95f, turn));
-        agent.speed = Mathf.MoveTowards(agent.speed, pace * cornerPace, 3f * Time.deltaTime);
+        // NavMesh limits its three-dimensional desired velocity. On descent this
+        // otherwise spends part of the normal walking speed on the vertical component.
+        var desired = agent.desiredVelocity;
+        float planar = Vector3.ProjectOnPlane(desired, Vector3.up).magnitude;
+        float downhillSpeedScale = desired.y < -.05f && planar > .1f ? Mathf.Min(1.6f, desired.magnitude / planar) : 1f;
+        agent.speed = Mathf.MoveTowards(agent.speed, b.WalkSpeed * cornerPace * downhillSpeedScale, 3f * Time.deltaTime);
     }
 
     static void TurnTowards(Transform body, Vector3 direction)
