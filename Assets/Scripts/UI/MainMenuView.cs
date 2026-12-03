@@ -9,20 +9,15 @@ using UnityEngine.UI;
 /// </summary>
 public class MainMenuView : MonoBehaviour
 {
-    const float MenuButtonStep = 90f;
-
-    /// <summary>Quit sits on the same line as the Feedback button; the stack grows upward from it.</summary>
-    const float QuitAnchoredY = -437f;
-
     [Header("Buttons")]
     [SerializeField] Button continueButton;
     [SerializeField] Button newGameButton;
+    [SerializeField] Button coopButton;
     [SerializeField] Button loadGameButton;
     [SerializeField] Button settingsButton;
     [SerializeField] Button howToPlayButton;
     [SerializeField] Button quitButton;
     [SerializeField] Button feedbackButton;
-    Button coopButton;
 
     [Header("Menu layout")]
     [SerializeField] RectTransform logoRect;
@@ -72,17 +67,11 @@ public class MainMenuView : MonoBehaviour
             settingsPanel = SettingsPanelView.Ensure(transform);
         if (settingsPanel != null)
             settingsPanel.Hide();
-        if (Application.isPlaying && !GameBuildVariant.IsDemo && newGameButton != null)
+        if (coopButton != null)
         {
-            coopButton = Instantiate(newGameButton, newGameButton.transform.parent);
-            coopButton.name = "Button_Coop";
-            coopButton.transform.SetSiblingIndex(newGameButton.transform.GetSiblingIndex() + 1);
-            coopButton.onClick = new Button.ButtonClickedEvent();
-            foreach (var label in coopButton.GetComponentsInChildren<LocalizedText>(true))
-                label.SetKey(LocalizationKeys.CoopTitle);
-            foreach (var label in coopButton.GetComponentsInChildren<TMP_Text>(true))
-                label.text = Localization.Get(LocalizationKeys.CoopTitle);
-            CoopLobbyPanel.Install(this, coopButton);
+            bool showCoop = !GameBuildVariant.IsDemo;
+            coopButton.gameObject.SetActive(showCoop);
+            if (showCoop) CoopLobbyPanel.Install(this, coopButton);
         }
         ApplyMenuLayout();
         WireButtons();
@@ -127,34 +116,8 @@ public class MainMenuView : MonoBehaviour
 
     void ApplyMenuLayout()
     {
-        bool hasSave = GameSaveStore.HasAnySave();
-        float step = hasSave && coopButton ? 83f : MenuButtonStep;
-
         if (continueButton != null)
-            continueButton.gameObject.SetActive(hasSave);
-
-        SetAnchoredY(quitButton, QuitAnchoredY);
-        SetAnchoredY(settingsButton, QuitAnchoredY + step);
-        SetAnchoredY(howToPlayButton, QuitAnchoredY + step * 2f);
-        SetAnchoredY(loadGameButton, QuitAnchoredY + step * 3f);
-        SetAnchoredY(coopButton, QuitAnchoredY + step * 4f);
-        int newGameRow = coopButton ? 5 : 4;
-        SetAnchoredY(newGameButton, QuitAnchoredY + step * newGameRow);
-        SetAnchoredY(continueButton, QuitAnchoredY + step * (newGameRow + 1));
-    }
-
-    static void SetAnchoredY(Component target, float y)
-    {
-        if (target == null)
-            return;
-
-        RectTransform rect = target.transform as RectTransform;
-        if (rect == null)
-            return;
-
-        Vector2 position = rect.anchoredPosition;
-        position.y = y;
-        rect.anchoredPosition = position;
+            continueButton.gameObject.SetActive(GameSaveStore.HasAnySave());
     }
 
     static void EnsureEventSystem()

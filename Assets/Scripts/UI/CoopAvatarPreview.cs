@@ -10,7 +10,9 @@ public sealed class CoopAvatarPreview : MonoBehaviour, IBeginDragHandler, IDragH
     Transform orbit;
     RawImage image;
     Camera portrait;
+    MeshRenderer studioFloorRenderer;
     Material studioFloor;
+    Material previewMaterial;
     RenderTexture target;
     readonly Vector3[] corners = new Vector3[4];
     float nextFrame, yaw;
@@ -31,6 +33,8 @@ public sealed class CoopAvatarPreview : MonoBehaviour, IBeginDragHandler, IDragH
             stage = new GameObject("Wardrobe studio");
             stage.transform.position = new Vector3(0, -256, 0);
             image = GetComponent<RawImage>();
+            previewMaterial = new Material(Resources.Load<Shader>("Coop/AlbumPortrait"));
+            image.material = previewMaterial;
             var actor = new GameObject("Model");
             actor.transform.SetParent(stage.transform, false);
             actor.transform.localRotation = Quaternion.Euler(0, 160, 0);
@@ -49,7 +53,7 @@ public sealed class CoopAvatarPreview : MonoBehaviour, IBeginDragHandler, IDragH
             portrait.nearClipPlane = .1f;
             portrait.farClipPlane = 30f;
             portrait.clearFlags = CameraClearFlags.SolidColor;
-            portrait.backgroundColor = new Color32(137, 150, 215, 255);
+            portrait.backgroundColor = new Color32(2, 35, 73, 255);
             portrait.cullingMask = 1 << Layer;
             portrait.allowHDR = false;
             portrait.allowMSAA = true;
@@ -67,15 +71,15 @@ public sealed class CoopAvatarPreview : MonoBehaviour, IBeginDragHandler, IDragH
             floor.layer = Layer;
             floor.transform.SetParent(stage.transform, false);
             floor.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            floor.transform.localScale = new Vector3(40f, 40f, 1f);
+            floor.transform.localScale = new Vector3(2.4f, 2.4f, 1f);
             var collider = floor.GetComponent<Collider>();
             collider.enabled = false;
             Destroy(collider);
-            var surface = floor.GetComponent<MeshRenderer>();
-            surface.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            surface.receiveShadows = false;
+            studioFloorRenderer = floor.GetComponent<MeshRenderer>();
+            studioFloorRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            studioFloorRenderer.receiveShadows = false;
             studioFloor = new Material(Resources.Load<Shader>("Coop/WardrobeFloor"));
-            surface.sharedMaterial = studioFloor;
+            studioFloorRenderer.sharedMaterial = studioFloor;
         }
         bool newRig = view.Appearance != appearance || !view.Model;
         if (newRig || !view.Wardrobe.Equals(wardrobe))
@@ -99,15 +103,8 @@ public sealed class CoopAvatarPreview : MonoBehaviour, IBeginDragHandler, IDragH
                 : feet;
             hips = Bone(HumanBodyBones.Hips);
             head = Bone(HumanBodyBones.Head);
-            // The broad shadow and the two contacts stay on the floor as the camera orbits.
-            void SetSole(string property, HumanBodyBones ankle, Transform toe)
-            {
-                var heel = rig.GetBoneTransform(ankle).position;
-                var tip = toe ? toe.position : heel;
-                studioFloor.SetVector(property, new Vector4(heel.x, heel.z, tip.x, tip.z));
-            }
-            SetSole("_LeftSole", HumanBodyBones.LeftFoot, leftToe);
-            SetSole("_RightSole", HumanBodyBones.RightFoot, rightToe);
+            // Centre the floor shading on the orbit axis at every viewing angle.
+            studioFloorRenderer.transform.localPosition = new Vector3(feet.x, 0f, feet.z);
         }
         SetFocus(focus);
         Refresh();
@@ -149,6 +146,16 @@ public sealed class CoopAvatarPreview : MonoBehaviour, IBeginDragHandler, IDragH
         }
     }
 
+    public void ShowPortrait(byte appearance, CoopWardrobe wardrobe)
+    {
+        Show(appearance, wardrobe);
+        if (!view.Model) return;
+        movingCamera = false;
+        studioFloorRenderer.enabled = false;
+        float height = head.y - feet.y;
+        PlaceCamera(Vector3.Lerp(hips, head, .53f), height * .39f);
+    }
+
     void SetFocus(CoopStyleSlot? slot)
     {
         var next = FrameFor(slot);
@@ -169,8 +176,8 @@ public sealed class CoopAvatarPreview : MonoBehaviour, IBeginDragHandler, IDragH
     {
         // Keep the orbit upright at every zoom and the studio light at its original height.
         cameraCenter = center;
-        orbit.localPosition = new Vector3(center.x, 0f, center.z);
-        portrait.transform.localPosition = Vector3.up * center.y
+        orbit.localPosition = new Vector3(feet.x, 0f, feet.z);
+        portrait.transform.localPosition = center - orbit.localPosition
             + portrait.transform.localRotation * (Vector3.back * CameraDistance);
         portrait.orthographicSize = halfHeight;
     }
@@ -213,7 +220,10 @@ public sealed class CoopAvatarPreview : MonoBehaviour, IBeginDragHandler, IDragH
         int w = Mathf.Clamp(Mathf.RoundToInt(h * width / height / 8f) * 8, 8, 1536);
         if (target && target.width == w && target.height == h) return;
         ReleaseTarget();
-        var descriptor = new RenderTextureDescriptor(w, h, RenderTextureFormat.ARGB32, 24) { msaaSamples = 2 };
+        var descriptor = new RenderTextureDescriptor(w, h, RenderTextureFormat.ARGB32, 24) {
+            sRGB = QualitySettings.activeColorSpace == ColorSpace.Linear,
+            msaaSamples = 2
+        };
         descriptor.msaaSamples = SystemInfo.GetRenderTextureSupportedMSAASampleCount(descriptor);
         target = new RenderTexture(descriptor) { name = "Co-op wardrobe", filterMode = FilterMode.Bilinear };
         portrait.targetTexture = target;
@@ -251,6 +261,7 @@ public sealed class CoopAvatarPreview : MonoBehaviour, IBeginDragHandler, IDragH
     {
         if (stage) Destroy(stage);
         if (studioFloor) Destroy(studioFloor);
+        if (previewMaterial) Destroy(previewMaterial);
         ReleaseTarget();
     }
 }

@@ -4,7 +4,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-public sealed class CoopLobbyPanel : MonoBehaviour
+public sealed partial class CoopLobbyPanel : MonoBehaviour
 {
     const int RoomsPerPage = 4;
     GameObject overlay;
@@ -183,7 +183,7 @@ public sealed class CoopLobbyPanel : MonoBehaviour
             contents.gameObject.SetActive(false);
             Destroy(contents.gameObject);
         }
-        contents = Rect("Room controls", panel, panel.sizeDelta, Vector2.zero);
+
         var room = CoopSession.Rooms;
         bool prompt = room?.NeedsPassword == true;
         if (prompt != wasPrompt)
@@ -192,6 +192,12 @@ public sealed class CoopLobbyPanel : MonoBehaviour
             wasPrompt = prompt;
             if (prompt) creating = false;
         }
+        bool isHome = !wardrobe && room?.InRoom != true && !prompt && !creating && !(browsing && room?.Online == true);
+        bool createForm = creating && room?.InRoom != true && !prompt;
+        bool inLobby = room?.InRoom == true && !(viewingFriends && room is ICoopRoomInvites);
+        SetAlbumLayout(isHome, isHome || wardrobe || createForm || inLobby);
+        contents = Rect("Room controls", panel, panel.sizeDelta, Vector2.zero);
+        heading.rectTransform.anchoredPosition = new Vector2(0, showingAlbum ? 336 : 326);
         heading.text = T(LocalizationKeys.CoopTitle);
         if (wardrobe) { DrawWardrobe(); return; }
         if (room?.InRoom == true)
@@ -205,11 +211,8 @@ public sealed class CoopLobbyPanel : MonoBehaviour
         viewingFriends = revealCode = confirmOverwrite = false;
         removeTarget = 0;
         invitations.Clear();
-        if (prompt || creating)
-        {
-            DrawRoomForm(room, prompt);
-            return;
-        }
+        if (createForm) { DrawCreateRoom(room); return; }
+        if (prompt) { DrawPasswordPrompt(room); return; }
 
         bool online = room?.Online == true;
         if (browsing && online)
@@ -227,25 +230,8 @@ public sealed class CoopLobbyPanel : MonoBehaviour
         }
         else
         {
-            Button(T("coop.character"), 0, 263, 355, OpenWardrobe);
-            bool canUse = online && !room.Busy;
-            Button(T(LocalizationKeys.CoopCreate), -190, 184, 355, OpenCreate, canUse);
-            Button(T("coop.browse"), 190, 184, 355, () => { browsing = true; page = 0; room.Search(); MarkDirty(); }, canUse);
-            var invites = room as ICoopRoomInvites;
-            Text(contents, T("coop.room_code"), new Vector2(660, 50), new Vector2(0, 75), 34);
-            var input = InputField(canUse && invites != null, false);
-            var join = Button(T(LocalizationKeys.CoopJoin), 0, -88, 340, () => invites?.JoinByCode(codeDraft),
-                canUse && invites != null && !string.IsNullOrWhiteSpace(codeDraft));
-            input.onValueChanged.AddListener(value =>
-            {
-                codeDraft = value;
-                join.interactable = canUse && invites != null && !string.IsNullOrWhiteSpace(value);
-            });
-            input.onSubmit.AddListener(_ => { if (join.IsInteractable()) invites.JoinByCode(codeDraft); });
-            if (room is ICoopRoomControls c && c.CanReconnect)
-                Button(T("coop.reconnect"), 0, -171, 425, c.Reconnect, !room.Busy);
-            if (!online) Note(LocalizationKeys.CoopOffline);
-            else if (!string.IsNullOrEmpty(room.StatusKey)) Note(room.StatusKey);
+            DrawAlbumHome(room, online);
+            return;
         }
         Button(T(LocalizationKeys.CoopBack), 0, -306, 340, Back, backButton: true);
     }
@@ -265,9 +251,9 @@ public sealed class CoopLobbyPanel : MonoBehaviour
             {
                 string prompt = confirmOverwrite ? T("save.overwrite_confirm") :
                     Localization.Format("coop.remove_confirm", room.Members[targetIndex]);
-                Text(contents, prompt, new Vector2(745, 160), new Vector2(0, 65), 42);
-                Button(T("load.confirm_no"), -185, -95, 345, Back, backButton: true);
-                Button(T("load.confirm_yes"), 185, -95, 345, () =>
+                Text(contents, prompt, new Vector2(445, 230), new Vector2(-277, 38), 37);
+                AlbumButton("load.confirm_no", 277, -34, 360, Back, art: "Orange");
+                AlbumButton("load.confirm_yes", 277, 54, 360, () =>
                 {
                     bool overwrite = confirmOverwrite;
                     ulong id = removeTarget;
@@ -279,72 +265,91 @@ public sealed class CoopLobbyPanel : MonoBehaviour
                         else if (!controls.Ready(id)) controls.RemovePlayer(id);
                     }
                     MarkDirty();
-                });
+                }, art: "Lime");
                 return;
             }
             removeTarget = 0;
         }
         string access = T(room.IsPrivate ? LocalizationKeys.CoopPrivate : LocalizationKeys.CoopPublic);
         if (room.IsLocked) access += " · " + T(LocalizationKeys.CoopLocked);
-        Text(contents, access + "   " + count + " / " + CoopSession.Capacity, new Vector2(750, 53), new Vector2(0, 245), 38);
+        const float left = -277, right = 277;
+        Text(contents, Localization.Format("coop.roster_count", count, CoopSession.Capacity),
+            new Vector2(465, 70), new Vector2(left, 182), 36);
+        Text(contents, access, new Vector2(465, 70), new Vector2(right, 182), 35);
         string code = invites?.RoomCode;
         if (!string.IsNullOrEmpty(code))
         {
-            Button(revealCode ? code : T("coop.show_code"), -110, 177, 475, () => { revealCode = !revealCode; MarkDirty(); });
-            Button(T("coop.copy"), 255, 177, 212, () => GUIUtility.systemCopyBuffer = code);
+            AlbumButton("coop.show_code", right, 105, 445, () => { revealCode = !revealCode; MarkDirty(); },
+                caption: revealCode ? code : null);
+            AlbumButton("coop.copy", right, 31, 445, () => GUIUtility.systemCopyBuffer = code);
         }
-        for (int i = 0; i < count; i++)
+        for (int i = 0; i < CoopSession.Capacity; i++)
         {
-            string name = room.Members[i];
-            bool ready = controls != null && controls.Ready(controls.Players[i]);
-            if (ready) name += "  · " + T("coop.ready");
-            float y = 107 - i * 45;
-            var portrait = controls != null && room is ICoopMemberPortraits profiles
-                ? profiles.GetPortrait(controls.Players[i]) : null;
+            float y = 108 - i * 64;
+            var slot = AlbumImage("CodeWell", contents, new Vector2(445, 55), new Vector2(left, y));
+            if (i >= count)
+            {
+                slot.color = new Color(1, 1, 1, .32f);
+                continue;
+            }
+            ulong id = controls != null && i < controls.Players.Count ? controls.Players[i] : 0;
+            bool ready = id != 0 && controls.Ready(id);
+            bool canRemove = host && id != 0 && id != controls.LocalId && !ready;
+            var portrait = id != 0 && room is ICoopMemberPortraits profiles ? profiles.GetPortrait(id) : null;
             if (portrait)
             {
-                var image = Rect("Steam avatar", contents, new Vector2(39, 39), new Vector2(-288, y)).gameObject.AddComponent<RawImage>();
+                var image = Rect("Steam avatar", slot.transform, Vector2.one * 37, new Vector2(-190, 0)).gameObject.AddComponent<RawImage>();
                 image.texture = portrait;
                 image.uvRect = new Rect(0, 1, 1, -1);
                 image.raycastTarget = false;
             }
-            var label = Text(contents, name, new Vector2(550, 44), new Vector2(22, y), 33);
-            if (host && !ready && controls != null && controls.Players[i] != controls.LocalId)
+            else AlbumImage("Members", slot.transform, Vector2.one * 29, new Vector2(-190, 0));
+            float nameWidth = ready || canRemove ? 202 : 365;
+            var label = Text(slot.transform, CoopSession.SingleLineName(room.Members[i]), new Vector2(nameWidth, 45),
+                new Vector2(-159 + nameWidth / 2, 0), 30);
+            label.alignment = TextAlignmentOptions.MidlineLeft;
+            label.textWrappingMode = TextWrappingModes.NoWrap;
+            if (ready)
             {
-                ulong id = controls.Players[i];
-                var remove = Button(T("coop.remove"), 300, y, 145, () => { removeTarget = id; MarkDirty(); });
-                ((RectTransform)remove.transform).sizeDelta = new Vector2(145, 42);
-                remove.GetComponentInChildren<TMP_Text>().rectTransform.sizeDelta = new Vector2(127, 38);
-                label.rectTransform.sizeDelta = new Vector2(450, 44);
-                label.rectTransform.anchoredPosition = new Vector2(-25, y);
+                var state = Text(slot.transform, T("coop.ready"), new Vector2(130, 42), new Vector2(142, 0), 25);
+                state.color = new Color(.65f, 1, .56f);
             }
-            if (ready) label.color = new Color(.56f, .94f, .62f);
+            else if (canRemove)
+            {
+                var remove = WardrobeButton(T("coop.remove"), slot.transform, 132, 0, 160, 42,
+                    () => { removeTarget = id; MarkDirty(); }, "Orange");
+                var caption = remove.GetComponentInChildren<TMP_Text>();
+                caption.textWrappingMode = TextWrappingModes.NoWrap;
+                caption.fontSizeMin = 15;
+                caption.fontSizeMax = 26;
+            }
         }
         if (controls != null && (!host || controls.Ready(controls.LocalId)))
-            Button(T(controls.Ready(controls.LocalId) ? "coop.unready" : "coop.ready"), 0, -88, 400, controls.ToggleReady);
+            AlbumButton(controls.Ready(controls.LocalId) ? "coop.unready" : "coop.ready",
+                right, -75, 445, controls.ToggleReady, art: controls.Ready(controls.LocalId) ? "Blue" : "Lime");
         else if (host)
         {
             bool canResume = controls?.CanResume == true;
-            Button(T(canResume ? LocalizationKeys.CoopStart : "coop.ready"), canResume ? -196 : 0, -88, 370,
-                () => { if (controls?.CanResume == true) { confirmOverwrite = true; MarkDirty(); } else room.StartShop(); });
+            AlbumButton(canResume ? LocalizationKeys.CoopStart : "coop.ready", right, -75, 445,
+                () => { if (controls?.CanResume == true) { confirmOverwrite = true; MarkDirty(); } else room.StartShop(); }, art: "Lime");
             if (canResume)
             {
                 var date = CoopShopCards.LastSaveTime(controls.LocalId);
                 string caption = T("coop.continue");
                 if (date.HasValue) caption += "\n" + date.Value.ToString("g", System.Globalization.CultureInfo.GetCultureInfo(
                     GameLanguages.GetCultureCode(Localization.CurrentLanguage)));
-                Button(caption, 196, -88, 370, controls.ContinueShop);
+                AlbumButton("coop.continue", right, -156, 445, controls.ContinueShop, caption: caption);
             }
         }
-        Button(T(LocalizationKeys.CoopInvite), 0, -166, 455, () =>
+        AlbumButton(LocalizationKeys.CoopInvite, left, -156, 445, () =>
         {
             if (invites == null) room.Invite();
             else { viewingFriends = true; page = 0; MarkDirty(); }
-        });
+        }, icon: "Members");
         if (!string.IsNullOrEmpty(room.StatusKey)) Note(room.StatusKey);
         else if (controls?.Ready(controls.LocalId) == true) Note("coop.wait_ready");
-        Button(T("coop.character"), 185, -306, 345, OpenWardrobe);
-        Button(T(LocalizationKeys.CoopLeave), -185, -306, 345, Back, backButton: true);
+        AlbumButton("coop.character", right, -320, 375, OpenWardrobe);
+        AlbumButton(LocalizationKeys.CoopLeave, left, -320, 375, Back, art: "Orange");
     }
 
     void OpenWardrobe()
@@ -363,7 +368,7 @@ public sealed class CoopLobbyPanel : MonoBehaviour
         presetControls.gameObject.SetActive(!editingParts);
         partControls.gameObject.SetActive(editingParts);
         if (editingParts) RefreshParts();
-        wardrobeCharacter.text = Localization.Format(LocalizationKeys.CoopCharacterNumber, CoopAppearance.Character(draft) + 1);
+        wardrobeCharacter.text = Localization.Format(LocalizationKeys.CoopCharacterNumber, CoopAppearance.DisplayNumber(draft));
         string name = (CoopSession.Rooms as ICoopPlayerProfile)?.DisplayName;
         wardrobeName.text = string.IsNullOrWhiteSpace(name) ? T("coop.local_player") : CoopSession.SingleLineName(name);
         var room = CoopSession.Rooms;
@@ -381,16 +386,21 @@ public sealed class CoopLobbyPanel : MonoBehaviour
 
     void DrawWardrobe()
     {
-        var screen = Rect("Turntable", contents, new Vector2(340, 442), new Vector2(-186, 28));
+        const float left = -280, right = 277;
+        var screen = Rect("Turntable", contents, new Vector2(318, 414), new Vector2(left, 40));
         screen.gameObject.AddComponent<RawImage>();
         portraitPreview = screen.gameObject.AddComponent<CoopAvatarPreview>();
+        AlbumImage("Frame", contents, new Vector2(338, 436), screen.anchoredPosition);
         presetControls = Rect("Presets", contents, contents.sizeDelta, Vector2.zero);
         partControls = Rect("Clothing options", contents, contents.sizeDelta, Vector2.zero);
-        wardrobeName = Text(contents, "", new Vector2(665, 53), new Vector2(0, 265), 35);
-        wardrobePeersHeading = Text(presetControls, "", new Vector2(335, 30), new Vector2(185, -159), 23);
+        var nameTab = AlbumImage("Blue", contents, new Vector2(326, 46), new Vector2(0, 282));
+        nameTab.color = new Color(.48f, .57f, .69f);
+        wardrobeName = Text(nameTab.transform, "", new Vector2(295, 40), Vector2.zero, 29);
+        wardrobePeersHeading = Text(presetControls, "", new Vector2(403, 32), new Vector2(right, -130), 23);
         BindCaption(wardrobePeersHeading, LocalizationKeys.CoopMembers);
-        wardrobePeers = Text(presetControls, "", new Vector2(335, 78), new Vector2(185, -213), 24);
-        wardrobeCharacter = Text(presetControls, "", new Vector2(252, 62), new Vector2(184, 126), 38);
+        wardrobePeers = Text(presetControls, "", new Vector2(418, 76), new Vector2(right, -186), 24);
+        var numberPlate = AlbumImage("CharacterPlate", presetControls, new Vector2(270, 83), new Vector2(right, 76));
+        wardrobeCharacter = Text(numberPlate.transform, "", new Vector2(241, 62), Vector2.zero, 37);
         void ShowCharacter(int offset)
         {
             int character = (CoopAppearance.Character(draft) + offset + CoopAppearance.Characters) % CoopAppearance.Characters;
@@ -398,46 +408,83 @@ public sealed class CoopLobbyPanel : MonoBehaviour
             RefreshWardrobe();
             portraitPreview.Show(draft, DraftStyle);
         }
-        Button("‹", 73, 60, 98, () => ShowCharacter(-1), parent: presetControls);
-        Button("›", 296, 60, 98, () => ShowCharacter(1), parent: presetControls);
-        var customize = Button("", 184, -43, 335, () => { editingParts = true; RefreshWardrobe(); }, parent: presetControls);
+        WardrobeButton("‹", presetControls, right - 187, 76, 88, 80, () => ShowCharacter(-1));
+        WardrobeButton("›", presetControls, right + 187, 76, 88, 80, () => ShowCharacter(1));
+        var customize = WardrobeButton("", presetControls, right, -56, 430, 84,
+            () => { editingParts = true; RefreshWardrobe(); }, "Lime");
         customize.name = "Customize character";
         BindCaption(customize, "wardrobe.customize");
+        var customizeCaption = customize.GetComponentInChildren<TMP_Text>();
+        customizeCaption.rectTransform.sizeDelta = new Vector2(323, 67);
+        customizeCaption.rectTransform.anchoredPosition = new Vector2(25, 1);
+        var shirt = Rect("Shirt", customize.transform, new Vector2(49, 49), new Vector2(-157, 1)).gameObject.AddComponent<Image>();
+        shirt.sprite = Resources.Load<Sprite>("UI/Wardrobe/Shirt");
+        shirt.preserveAspect = true;
+        shirt.raycastTarget = false;
         BuildPartControls();
-        BindCaption(Text(presetControls, "", new Vector2(410, 46), new Vector2(-186, -223), 28), "coop.rotate");
-        restorePreset = Button("", -186, -231, 298, () =>
+        var rotateHint = Rect("Horizontal rotation hint", presetControls, new Vector2(180, 64), new Vector2(left, -209))
+            .gameObject.AddComponent<Image>();
+        rotateHint.sprite = Resources.Load<Sprite>("UI/Wardrobe/RotateHorizontal");
+        rotateHint.raycastTarget = false;
+        restorePreset = WardrobeButton("", partControls, left, -206, 355, 56, () =>
         {
             DraftStyle = default;
             portraitPreview.Show(draft);
             RefreshParts();
-        }, parent: partControls);
+        });
         BindCaption(restorePreset,"wardrobe.restore");
-        BindCaption(Button("", -185, -306, 345, Back, backButton: true), LocalizationKeys.CoopBack);
-        BindCaption(Button("", 185, -306, 345, () => { CoopAppearance.SaveCharacters(draft, draftStyles); editingParts = false; Back(); }), "coop.apply_look");
+        BindCaption(WardrobeButton("", contents, left, -320, 375, 68, Back, "Orange"), LocalizationKeys.CoopBack);
+        BindCaption(WardrobeButton("", contents, right, -320, 375, 68, () => { CoopAppearance.SaveCharacters(draft, draftStyles); editingParts = false; Back(); }, "Lime"), "coop.apply_look");
         ShowCharacter(0);
+    }
+
+    Button WardrobeButton(string caption, Transform parent, float x, float y, float width, float height,
+        Action click, string art = "Blue")
+    {
+        var button = Button(caption, x, y, width, click, parent: parent);
+        var rect = (RectTransform)button.transform;
+        rect.sizeDelta = new Vector2(width, height);
+        button.image.sprite = AlbumArt(art);
+        button.image.type = width < 250 ? Image.Type.Sliced : Image.Type.Simple;
+        button.image.pixelsPerUnitMultiplier = 2;
+        button.image.preserveAspect = false;
+        var label = button.GetComponentInChildren<TMP_Text>();
+        label.rectTransform.sizeDelta = new Vector2(width - 28, height - 6);
+        if (caption == "‹" || caption == "›")
+        {
+            // Keep a straight section between the rounded caps on the compact controls.
+            button.image.pixelsPerUnitMultiplier = Mathf.Max(2f, button.image.sprite.border.x / (height * .45f));
+            label.rectTransform.sizeDelta = new Vector2(width - 12, height + 8);
+            label.alignment = TextAlignmentOptions.MidlineGeoAligned;
+            // Centre the glyph on the blue face above the heavier bottom bevel.
+            label.rectTransform.anchoredPosition = Vector2.up * (height * .035f);
+            label.textWrappingMode = TextWrappingModes.NoWrap;
+            label.fontSizeMin = 18;
+            label.fontSizeMax = height * .84f;
+        }
+        return button;
     }
 
     void BuildPartControls()
     {
-        inactiveTab = Resources.Load<Sprite>("UI/Wardrobe/Tab");
+        inactiveTab = AlbumArt("Blue");
         for (int i = 0; i < categories.Length; i++)
         {
             int index = i;
             var category = categories[i];
-            var tab = Button("", 99 + 211 * (i % 2), 208 - 65 * (i / 2), 204,
-                () => SelectCategory(index), parent: partControls);
+            var tab = WardrobeButton("", partControls, 151 + 247 * (i % 2), 211 - 62 * (i / 2), 238, 56,
+                () => SelectCategory(index), "Lime");
             tab.name = category.Key;
-            ((RectTransform)tab.transform).sizeDelta = new Vector2(204, 60);
             categoryTabs[i] = tab.image;
             var caption = tab.GetComponentInChildren<TMP_Text>();
-            caption.rectTransform.sizeDelta = new Vector2(148, 54);
+            caption.rectTransform.sizeDelta = new Vector2(177, 50);
             caption.rectTransform.anchoredPosition = new Vector2(18, 1);
             caption.textWrappingMode = TextWrappingModes.Normal;
             caption.lineSpacing = -14f;
             caption.fontSizeMin = 15;
             caption.fontSizeMax = 24;
             BindCaption(tab, category.Key);
-            var icon = Rect("Icon", tab.transform, new Vector2(33, 33), new Vector2(-74, 1)).gameObject.AddComponent<Image>();
+            var icon = Rect("Icon", tab.transform, new Vector2(30, 30), new Vector2(-90, 1)).gameObject.AddComponent<Image>();
             icon.sprite = Resources.Load<Sprite>("UI/Wardrobe/" + category.Icon);
             icon.preserveAspect = true;
             icon.raycastTarget = false;
@@ -446,12 +493,11 @@ public sealed class CoopLobbyPanel : MonoBehaviour
         {
             int rowIndex = i;
             var row = partRows[i] = new PartRow();
-            row.Root = Rect("Option " + i, partControls, new Vector2(372, 60), new Vector2(204, 76 - i * 61));
-            row.Caption = Text(row.Root, "", new Vector2(236, 33), new Vector2(0, 14), 27);
-            row.Value = Text(row.Root, "", new Vector2(176, 26), new Vector2(0, -16), 22);
-            row.Previous = Button("‹", -151, 0, 62, () => ChangePart(rowIndex,-1), parent: row.Root);
-            row.Next = Button("›", 151, 0, 62, () => ChangePart(rowIndex,1), parent: row.Root);
-            ((RectTransform)row.Previous.transform).sizeDelta = ((RectTransform)row.Next.transform).sizeDelta = new Vector2(62,52);
+            row.Root = Rect("Option " + i, partControls, new Vector2(445, 50), new Vector2(277, 82 - i * 54));
+            row.Caption = Text(row.Root, "", new Vector2(278, 29), new Vector2(0, 11), 25);
+            row.Value = Text(row.Root, "", new Vector2(275, 24), new Vector2(0, -14), 21);
+            row.Previous = WardrobeButton("‹", row.Root, -188, 0, 66, 45, () => ChangePart(rowIndex, -1));
+            row.Next = WardrobeButton("›", row.Root, 188, 0, 66, 45, () => ChangePart(rowIndex, 1));
         }
     }
 
@@ -568,58 +614,47 @@ public sealed class CoopLobbyPanel : MonoBehaviour
         MarkDirty();
     }
 
-    void DrawRoomForm(ICoopRooms room, bool joining)
+    void DrawPasswordPrompt(ICoopRooms room)
     {
         bool busy = room?.Busy == true;
         bool available = room?.Online == true;
-        Text(contents, T(joining ? LocalizationKeys.CoopLocked : LocalizationKeys.CoopCreate),
-            new Vector2(750, 65), new Vector2(0, 224), 42);
-        if (!joining)
-        {
-            Button(T(LocalizationKeys.CoopPublic), -192, 120, 350, () => { inviteOnly = false; MarkDirty(); }, inviteOnly && !busy);
-            Button(T(LocalizationKeys.CoopPrivate), 192, 120, 350, () => { inviteOnly = true; MarkDirty(); }, !inviteOnly && !busy);
-            var selection = Rect("Selected visibility", contents, new Vector2(112, 5), new Vector2(inviteOnly ? 192 : -192, 81));
-            var underline = selection.gameObject.AddComponent<Image>();
-            underline.color = new Color(.95f, .82f, .29f);
-            underline.raycastTarget = false;
-        }
-        Text(contents, T(joining ? LocalizationKeys.CoopPassword : LocalizationKeys.CoopOptionalPassword),
-            new Vector2(740, 54), new Vector2(0, 24), 32);
-        var input = InputField(available && !busy, true);
+        Text(contents, T(LocalizationKeys.CoopLocked), new Vector2(750, 65), new Vector2(0, 224), 42);
+        Text(contents, T(LocalizationKeys.CoopPassword), new Vector2(740, 54), new Vector2(0, 24), 32);
+        var input = InputField(available && !busy, true, 610, new Vector2(0, -40));
         Action submit = () =>
         {
-            if (room?.Online != true || room.Busy) return;
-            if (joining)
-            {
-                if (!string.IsNullOrEmpty(formPassword)) room.SubmitPassword(formPassword);
-                return;
-            }
-            room.Host(inviteOnly, formPassword);
+            if (room?.Online == true && !room.Busy && formPassword.Length > 0)
+                room.SubmitPassword(formPassword);
         };
-        var confirm = Button(T(joining ? LocalizationKeys.CoopJoin : LocalizationKeys.CoopCreate),
-            0, -155, 380, submit, available && !busy && (!joining || formPassword.Length > 0));
+        var confirm = Button(T(LocalizationKeys.CoopJoin), 0, -155, 380, submit, available && !busy && formPassword.Length > 0);
         input.onValueChanged.AddListener(value =>
         {
             formPassword = value;
-            confirm.interactable = available && !busy && (!joining || value.Length > 0);
+            confirm.interactable = available && !busy && value.Length > 0;
         });
         input.onSubmit.AddListener(_ => { if (confirm.IsInteractable()) submit(); });
-        if (!available) Note(LocalizationKeys.CoopOffline);
-        else if (room?.StatusKey == LocalizationKeys.CoopFailed || room?.StatusKey == LocalizationKeys.CoopWorking
-            || room?.StatusKey == LocalizationKeys.CoopWrongPassword) Note(room.StatusKey);
+        RoomFormStatus(room);
         Button(T(LocalizationKeys.CoopBack), 0, -306, 340, Back, backButton: true);
     }
 
-    TMP_InputField InputField(bool enabled, bool password)
+    void RoomFormStatus(ICoopRooms room)
     {
-        var box = Rect(password ? "Password" : "Room code", contents, new Vector2(610, 66), new Vector2(0, password ? -40 : -2));
+        if (room?.Online != true) Note(LocalizationKeys.CoopOffline);
+        else if (room?.StatusKey == LocalizationKeys.CoopFailed || room?.StatusKey == LocalizationKeys.CoopWorking
+            || room?.StatusKey == LocalizationKeys.CoopWrongPassword) Note(room.StatusKey);
+    }
+
+    TMP_InputField InputField(bool enabled, bool password, float width, Vector2 position)
+    {
+        var box = Rect(password ? "Password" : "Room code", contents, new Vector2(width, 66), position);
         var background = box.gameObject.AddComponent<Image>();
-        background.color = new Color(.08f, .12f, .24f);
-        var viewport = Rect("Viewport", box, new Vector2(574, 60), Vector2.zero);
+        if (showingAlbum) background.sprite = AlbumArt("CodeWell");
+        else background.color = new Color(.08f, .12f, .24f);
+        var viewport = Rect("Viewport", box, box.sizeDelta - new Vector2(36, 6), Vector2.zero);
         viewport.gameObject.AddComponent<RectMask2D>();
         var label = Text(viewport, string.Empty, viewport.sizeDelta, Vector2.zero, 34);
         label.enableAutoSizing = false;
-        label.fontSize = 34;
+        label.fontSize = password ? 34 : 28;
         label.alignment = TextAlignmentOptions.MidlineLeft;
         var input = box.gameObject.AddComponent<TMP_InputField>();
         input.targetGraphic = background;

@@ -4,6 +4,7 @@ using UnityEngine;
 public static class CoopAppearance
 {
     public const int Characters = 4;
+    const int FirstCharacter = 3; // Stable model ID of the first character shown in the wardrobe.
     public const int Outfits = 2;
     const string LegacyWardrobe = "coop.wardrobe.v1";
     const string ProfilesPreference = "coop.characters.v2";
@@ -22,14 +23,16 @@ public static class CoopAppearance
     public static bool Valid(int value) => value >= 0 && value < Characters * Outfits;
     public static byte Encode(int character, int outfit) => (byte)(character * Outfits + outfit);
     public static int Character(byte value) => value / Outfits;
+    public static int DisplayNumber(byte value) => (Character(value) - FirstCharacter + Characters) % Characters + 1;
     public static int Outfit(byte value) => value % Outfits;
     public static byte Selected { get; private set; }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     public static void Load()
     {
-        int saved = PlayerPrefs.GetInt(Preference);
-        Selected = Valid(saved) ? (byte)saved : (byte)0;
+        byte first = Encode(FirstCharacter, 0);
+        int saved = PlayerPrefs.GetInt(Preference, first);
+        Selected = Valid(saved) ? (byte)saved : first;
         profiles = null;
         if (PlayerPrefs.HasKey(ProfilesPreference))
         {

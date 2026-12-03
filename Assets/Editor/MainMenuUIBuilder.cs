@@ -70,24 +70,21 @@ public static class MainMenuUIBuilder
             return;
         }
 
-        Transform loadGame = canvas.Find("Button_LoadGame");
+        Transform buttons = canvas.Find("MenuButtons");
+        Transform loadGame = buttons ? buttons.Find("Button_LoadGame") : null;
         if (loadGame == null)
         {
             Debug.LogError("[MainMenuUIBuilder] Button_LoadGame not found. Add Load Game first.");
             return;
         }
 
-        Transform existingContinue = canvas.Find("Button_Continue");
+        Transform existingContinue = buttons.Find("Button_Continue");
         if (existingContinue != null)
             Object.DestroyImmediate(existingContinue.gameObject);
 
-        GameObject continueGo = Object.Instantiate(loadGame.gameObject, canvas);
+        GameObject continueGo = Object.Instantiate(loadGame.gameObject, buttons);
         continueGo.name = "Button_Continue";
-
-        RectTransform continueRect = continueGo.GetComponent<RectTransform>();
-        RectTransform newGameRect = canvas.Find("Button_NewGame")?.GetComponent<RectTransform>();
-        float y = newGameRect != null ? newGameRect.anchoredPosition.y + 105f : -17f;
-        continueRect.anchoredPosition = new Vector2(0f, y);
+        continueGo.transform.SetAsFirstSibling();
 
         Transform label = continueGo.transform.Find("Label");
         if (label != null)
@@ -432,16 +429,28 @@ public static class MainMenuUIBuilder
         BuildBackground(canvas.transform);
         BuildLogo(canvas.transform);
 
-        Button continueBtn = BuildMenuButton(canvas.transform, "Button_Continue", LocalizationKeys.MenuContinue,
-            new Vector2(0f, -17f), new Color(0.45f, 0.84f, 0.15f), font);
-        Button newGame = BuildMenuButton(canvas.transform, "Button_NewGame", LocalizationKeys.MenuNewGame,
-            new Vector2(0f, -122f), new Color(0.96f, 0.58f, 0.11f), font);
-        Button loadGame = BuildMenuButton(canvas.transform, "Button_LoadGame", LocalizationKeys.MenuLoadGame,
-            new Vector2(0f, -227f), new Color(0.45f, 0.84f, 0.15f), font);
-        Button settings = BuildMenuButton(canvas.transform, "Button_Settings", LocalizationKeys.MenuSettings,
-            new Vector2(0f, -332f), new Color(0.18f, 0.70f, 0.95f), font);
-        Button quit = BuildMenuButton(canvas.transform, "Button_Quit", LocalizationKeys.MenuQuit,
-            new Vector2(0f, -437f), new Color(0.91f, 0.32f, 0.20f), font);
+        var buttons = CreateUIObject("MenuButtons", canvas.transform);
+        SetCenterAnchored(buttons, new Vector2(0f, -179f), new Vector2(300f, 596f));
+        var layout = buttons.gameObject.AddComponent<VerticalLayoutGroup>();
+        layout.childAlignment = TextAnchor.LowerCenter;
+        layout.spacing = 6f;
+        layout.childControlWidth = layout.childControlHeight = false;
+        layout.childForceExpandWidth = layout.childForceExpandHeight = false;
+        Button continueBtn = BuildMenuButton(buttons, "Button_Continue", LocalizationKeys.MenuContinue,
+            new Color(0.45f, 0.84f, 0.15f), font);
+        Button newGame = BuildMenuButton(buttons, "Button_NewGame", LocalizationKeys.MenuNewGame,
+            new Color(0.96f, 0.58f, 0.11f), font);
+        Button coop = BuildMenuButton(buttons, "Button_Coop", LocalizationKeys.CoopTitle,
+            new Color32(232, 166, 241, 255), font);
+        coop.image.sprite = AssetDatabase.LoadAssetAtPath<Sprite>(UiArtFolder + "/coop_button.png");
+        Button loadGame = BuildMenuButton(buttons, "Button_LoadGame", LocalizationKeys.MenuLoadGame,
+            new Color(0.45f, 0.84f, 0.15f), font);
+        Button howTo = BuildMenuButton(buttons, "Button_HowToPlay", "menu.how_to_play",
+            new Color(0.18f, 0.70f, 0.95f), font);
+        Button settings = BuildMenuButton(buttons, "Button_Settings", LocalizationKeys.MenuSettings,
+            new Color(0.18f, 0.70f, 0.95f), font);
+        Button quit = BuildMenuButton(buttons, "Button_Quit", LocalizationKeys.MenuQuit,
+            new Color(0.91f, 0.32f, 0.20f), font);
 
         TMP_Text versionText = BuildVersionLabel(canvas.transform, font);
         Button feedback = BuildFeedbackButton(canvas.transform, font);
@@ -449,7 +458,7 @@ public static class MainMenuUIBuilder
         RectTransform panel = BuildRoadmapPanel(canvas.transform, font,
             out Button discord, out Button tiktok, out Button instagram, out Button youtube);
 
-        AssignViewReferences(view, canvas.transform, continueBtn, newGame, loadGame, settings, quit, feedback, versionText,
+        AssignViewReferences(view, canvas.transform, continueBtn, newGame, coop, loadGame, howTo, settings, quit, feedback, versionText,
             discord, tiktok, instagram, youtube);
 
         LoadGamePanelView loadPanel = BuildLoadGamePanel(canvas.transform, font);
@@ -551,7 +560,7 @@ public static class MainMenuUIBuilder
     static void BuildLogo(Transform parent)
     {
         RectTransform rect = CreateUIObject("Logo", parent);
-        SetCenterAnchored(rect, new Vector2(0f, 340f), new Vector2(560f, 400f));
+        SetCenterAnchored(rect, new Vector2(0f, 312f), new Vector2(560f, 400f));
 
         var image = rect.gameObject.AddComponent<Image>();
         image.color = new Color(1f, 1f, 1f, 0.15f);
@@ -563,12 +572,11 @@ public static class MainMenuUIBuilder
         Transform parent,
         string objectName,
         string localizationKey,
-        Vector2 anchoredPosition,
         Color placeholderColor,
         TMP_FontAsset font)
     {
         RectTransform rect = CreateUIObject(objectName, parent);
-        SetCenterAnchored(rect, anchoredPosition, new Vector2(300f, 90f));
+        rect.sizeDelta = new Vector2(300f, 80f);
 
         var image = rect.gameObject.AddComponent<Image>();
         image.color = placeholderColor;
@@ -593,7 +601,7 @@ public static class MainMenuUIBuilder
         SetCornerAnchored(rect, new Vector2(0f, 0f), new Vector2(253f, 161f), new Vector2(240f, 44f));
 
         TMP_Text text = CreateText(rect, font, 26f, TextAlignmentOptions.Center, Color.white);
-        text.text = "v0.2.0";
+        text.text = "v" + Application.version;
         text.raycastTarget = false;
         EnableAutoSize(text, 13f, 26f);
         return text;
@@ -703,7 +711,9 @@ public static class MainMenuUIBuilder
         Transform canvasRoot,
         Button continueButton,
         Button newGame,
+        Button coop,
         Button loadGame,
+        Button howTo,
         Button settings,
         Button quit,
         Button feedback,
@@ -719,7 +729,9 @@ public static class MainMenuUIBuilder
         var serialized = new SerializedObject(view);
         serialized.FindProperty("continueButton").objectReferenceValue = continueButton;
         serialized.FindProperty("newGameButton").objectReferenceValue = newGame;
+        serialized.FindProperty("coopButton").objectReferenceValue = coop;
         serialized.FindProperty("loadGameButton").objectReferenceValue = loadGame;
+        serialized.FindProperty("howToPlayButton").objectReferenceValue = howTo;
         serialized.FindProperty("settingsButton").objectReferenceValue = settings;
         serialized.FindProperty("quitButton").objectReferenceValue = quit;
         serialized.FindProperty("feedbackButton").objectReferenceValue = feedback;
