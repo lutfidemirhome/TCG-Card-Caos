@@ -5,7 +5,7 @@ Bu belge önceki PDF aktarımını ve son geri bildirimlerle değişen kurallar�
 ## Başlangıç, zıplama ve arayüz
 
 - Oyuna başlayıp welcome penceresini kapattığın anda skill görev kutusu, alt skill göstergeleri ve Tab paneli kullanılabilir. Tutorial aşaması beklenmez. Panel kendiliğinden açılmaz; Tab ile açılır.
-- Space mevcut güçlendirilmiş zıplamayı sürekli kullanır. Önceki Double Jump düğmesini 1 ile açma/kapatma kaldırıldı. Bu, mevcut yüksek zıplamadır; yeni bir havada ikinci sıçrama mekaniği eklenmedi.
+- Uzun Zıplama açıldıktan sonra Space’e bir kez basmak güçlendirilmiş zıplamayı başlatır. Co-op mağazasında ilk basıştan sonra 0,30 saniye içinde havada yeniden Space’e basan oyuncu açık galeriden en üst kata çıkabilir. İnişte hareket tuşlarıyla istediği kata yönelir. Tek oyunculu mağazada yalnızca ilk sıçrama vardır.
 - Zıplama alt UI'da yer almaz. Beş kart skill'i sol alt köşeden sağa doğru sıralanır. Kullanım tuşları sırasıyla 1–5 (üst sayı tuşları ve numpad).
 - Görev kutusu bir sonraki raf hedefi ile toplam ilerlemeyi gösterir. Harcanmamış yükseltme hakkı varsa ayrıca görünür; hedef metni kaybolmaz.
 - Tab paneli tek sayfalık bir pop-up'tır: solda beş yetenek simgesi, seviyeler ve yükseltme hakları; sağda seçilen yeteneğin büyük simgesi, adı, seviyesi, açıklaması, mevcut → sonraki değerleri ve ayrı yükseltme düğmesi vardır. Minor Magic veya ikinci plan sekmesi yoktur. Seçim yapmak hak harcamaz. Simge dosyalarının tamamı ayrı kopyalardır; değiştirme rehberi `Assets/UI/Skills/README.md` içindedir.

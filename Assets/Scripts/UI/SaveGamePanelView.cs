@@ -37,6 +37,7 @@ public class SaveGamePanelView : MonoBehaviour
     bool _saveFailed;
     float _savingShownAt = -1f;
     Coroutine _savingHintRoutine;
+    bool _albumStyled;
 
     public bool IsOpen => root != null && root.activeSelf;
 
@@ -268,6 +269,15 @@ public class SaveGamePanelView : MonoBehaviour
             gameObject.SetActive(true);
 
         transform.SetAsLastSibling();
+        if (!_albumStyled)
+        {
+            SaveSlotAlbumLayout.Apply(transform, cancelButton, confirmView);
+            var deleteHint = transform.Find("DeleteHint") as RectTransform;
+            if (deleteHint)
+                MenuAlbumArt.Center(deleteHint, -440, SaveSlotAlbumLayout.FooterY, 320, 66);
+            MenuAlbumArt.Center((RectTransform)savingHint.transform, 445, SaveSlotAlbumLayout.FooterY, 340, 66);
+            _albumStyled = true;
+        }
         HideConfirm();
         _savedThisOpen = false;
         RefreshSlotList();
@@ -694,7 +704,7 @@ public class SaveGamePanelView : MonoBehaviour
             deleteHintIcon.preserveAspect = true;
             var iconRect = deleteHintIcon.transform as RectTransform;
             if (iconRect != null)
-                iconRect.sizeDelta = new Vector2(80f, 80f);
+                iconRect.sizeDelta = new Vector2(60f, 60f);
         }
     }
 

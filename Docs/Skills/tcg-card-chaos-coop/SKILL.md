@@ -9,6 +9,8 @@ Bu projede co-op işine başlarken çalıştığın proje kopyasındaki `AGENTS.
 
 ## Geliştirme ve test
 
+- Çok Oyunculu giriş albümünde panel ve düğme görsellerini yazısız tut. Oda tarayıcısında, oda şifresini girerken ve arkadaş seçerken ortası kesintisiz mavi albüm panelini kullan. Oda listesini ortala. Davet durumunu Steam adından ayrı göster ve dil değiştiğinde seçili arkadaş sayfasını koru.
+- Esc menüsündeki Oyuncular panelinde tek sayfalı mavi albümü kullan.
 - Gerçek oyuncu menüsünde ve normal Unity Editor oturumunda yalnızca Steam oda akışını göster. Botlu denemeleri ve sahte oda denetimlerini oyuncu arayüzüne bağlama. Botlar yalnızca ayrı, sessiz otomasyon sürümünün test komutundan başlatılır.
 
 - Tek oyunculu mağazanın kaynağı co-op dalının ayrıldığı `full_release_card_1` sürümüdür (`959270336`). `Assets/Scenes/MainScene.unity` ve `MainScene.unity.meta` dosyalarını değiştirme. Unity testlerinde bu sahneyi yeniden kaydetme. Teslim ve commit öncesinde `git diff --exit-code 959270336 -- Assets/Scenes/MainScene.unity Assets/Scenes/MainScene.unity.meta` çıktısı boş olmalı.

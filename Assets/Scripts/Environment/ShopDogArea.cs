@@ -352,11 +352,11 @@ public sealed class ShopDogArea : MonoBehaviour
             || IsWalkableRoot(surface.transform));
     }
 
-    internal bool TryFootHeight(Vector3 point, float feetY, out float height)
+    internal bool TryFootHeight(Vector3 point, float feetY, out float height, float extraDepth = 0f)
     {
         point.y = feetY + .78f;
         int mask = CoopActorCollision.EnvironmentMask(Physics.DefaultRaycastLayers & ~CardLayers.WorldCardMask);
-        int count = Physics.RaycastNonAlloc(point, Vector3.down, footHits, 1.55f, mask, QueryTriggerInteraction.Ignore);
+        int count = Physics.RaycastNonAlloc(point, Vector3.down, footHits, 1.55f + extraDepth, mask, QueryTriggerInteraction.Ignore);
         height = float.NegativeInfinity;
         for (int i = 0; i < count; i++)
         {
@@ -450,6 +450,12 @@ public sealed class ShopDogArea : MonoBehaviour
         if (Mathf.Abs(hit.position.y - FloorBelow(point.y)) > .2f) return false;
         result = hit.position;
         return true;
+    }
+
+    internal static bool TryGetTopDeck(out float height)
+    {
+        height = roomArea ? roomArea.FloorBelow(float.PositiveInfinity) : 0f;
+        return roomArea != null;
     }
 
     // A shelf or held item may be above its deck. Prefer the highest floor below it.

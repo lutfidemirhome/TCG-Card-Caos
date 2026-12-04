@@ -5,9 +5,8 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// Settings overlay for main menu and pause. MenuScene Hierarchy is the source of truth:
-/// color, alignment, font, and RectTransforms stay as authored. Runtime only writes the
-/// current value strings. A panel is built in code only when one is missing from the scene.
+/// Settings overlay for main menu and pause. Both the authored controls and the fallback
+/// layout use the same album frame. Settings are applied through the existing draft.
 /// </summary>
 public class SettingsPanelView : MonoBehaviour
 {
@@ -287,6 +286,7 @@ public class SettingsPanelView : MonoBehaviour
         if (content == null)
             return;
 
+        ApplyAlbumFrame((RectTransform)content);
         _dropdowns.Clear();
         _languageDropdown = BindDropdown(content, "Language");
         _languageDropdown?.SetExpandToFit(true);
@@ -321,6 +321,37 @@ public class SettingsPanelView : MonoBehaviour
         }
 
         _wired = true;
+    }
+
+    void ApplyAlbumFrame(RectTransform content)
+    {
+        var panel = (RectTransform)transform.Find("Panel");
+        MenuAlbumArt.Dim(transform.Find("Background").GetComponent<Image>());
+        MenuAlbumArt.ApplyCover(panel.GetComponent<Image>(), "RoomBrowser", 2.5f);
+        MenuAlbumArt.Center(panel, 0, 0, 1070, 1010);
+        content.offsetMin = new Vector2(96, 106);
+        content.offsetMax = new Vector2(-96, -116);
+
+        var title = transform.Find("Title").GetComponent<TMP_Text>();
+        MenuAlbumArt.Center(title.rectTransform, 0, 462, 238, 62);
+        title.enableAutoSizing = true;
+        title.fontSizeMax = 44;
+        title.fontSizeMin = 18;
+        title.textWrappingMode = TextWrappingModes.NoWrap;
+        var save = (RectTransform)transform.Find("Button_Save");
+        const float footerButtonY = -437f;
+        MenuAlbumArt.Center(save, 225, footerButtonY, 325, 66);
+        MenuAlbumArt.Apply(save.GetComponent<Image>(), "Lime", 2f);
+        var back = (RectTransform)transform.Find("Button_Back");
+        MenuAlbumArt.Center(back, -225, footerButtonY, 325, 66);
+        MenuAlbumArt.Apply(back.GetComponent<Image>(), "Orange");
+        var esc = (RectTransform)back.Find("EscIcon");
+        esc.anchoredPosition = new Vector2(22, 0);
+        esc.sizeDelta = new Vector2(48, 48);
+        var backLabel = back.Find("Label").GetComponent<TMP_Text>();
+        backLabel.alignment = TextAlignmentOptions.Center;
+        backLabel.rectTransform.offsetMin = new Vector2(68, 4);
+        backLabel.rectTransform.offsetMax = new Vector2(-24, -4);
     }
 
     public void FillPreviewValues()

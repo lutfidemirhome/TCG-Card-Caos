@@ -5,15 +5,15 @@ using UnityEngine.UI;
 
 public sealed partial class CoopLobbyPanel
 {
-    bool showingAlbum;
-    Image albumShade;
+    bool singlePageCover;
+    Image albumCover;
     CoopAvatarPreview albumPortrait;
     byte albumAppearance;
     CoopWardrobe albumWardrobe;
 
     static Sprite AlbumArt(string name) => Resources.Load<Sprite>("UI/CoopAlbum/" + name);
 
-    void SetAlbumLayout(bool home, bool useAlbum)
+    void SetAlbumLayout(bool home, bool singlePage)
     {
         if (!home && albumPortrait)
         {
@@ -21,28 +21,11 @@ public sealed partial class CoopLobbyPanel
             Destroy(albumPortrait.gameObject);
             albumPortrait = null;
         }
-        if (showingAlbum != useAlbum)
+        if (singlePageCover != singlePage || !albumCover.sprite)
         {
-            showingAlbum = useAlbum;
-            var image = panel.GetComponent<Image>();
-            SettingsArt.Apply(image, useAlbum ? AlbumArt("Album") : SettingsArt.Panel, new Color(.14f, .20f, .28f));
-            image.preserveAspect = false;
-            panel.sizeDelta = useAlbum ? new Vector2(1190, 854) : new Vector2(940, 820);
-            heading.rectTransform.sizeDelta = new Vector2(useAlbum ? 472 : 760, 80);
-            if (useAlbum && !albumShade)
-            {
-                var shade = Rect("Album backdrop", overlay.transform, Vector2.zero, Vector2.zero);
-                shade.SetAsFirstSibling();
-                shade.anchorMin = Vector2.zero;
-                shade.anchorMax = Vector2.one;
-                shade.offsetMin = shade.offsetMax = Vector2.zero;
-                albumShade = shade.gameObject.AddComponent<Image>();
-                albumShade.color = new Color(0f, 0f, 0f, .36f);
-                albumShade.raycastTarget = false;
-            }
-            if (albumShade) albumShade.enabled = useAlbum;
-            if (useAlbum) FitAlbum();
-            else panel.localScale = Vector3.one;
+            singlePageCover = singlePage;
+            albumCover.sprite = AlbumArt(singlePage ? "RoomBrowser" : "Album");
+            FitAlbum();
         }
     }
 
@@ -55,7 +38,7 @@ public sealed partial class CoopLobbyPanel
 
     void OnRectTransformDimensionsChange()
     {
-        if (showingAlbum && panel) FitAlbum();
+        if (panel) FitAlbum();
     }
 
     void DrawAlbumHome(ICoopRooms room, bool online)
@@ -78,7 +61,7 @@ public sealed partial class CoopLobbyPanel
 
         bool canUse = online && !room.Busy;
         AlbumButton(LocalizationKeys.CoopCreate, 144, 130, 246, OpenCreate, canUse, icon: "Add");
-        AlbumButton("coop.browse", 408, 130, 254, () => { browsing = true; page = 0; room.Search(); MarkDirty(); },
+        AlbumButton("coop.browse", 408, 130, 254, () => { browsing = true; roomScrollOffset = 0; room.Search(); MarkDirty(); },
             canUse, icon: "Search");
         Text(contents, T("coop.room_code"), new Vector2(465, 48), new Vector2(right, 45), 32);
         var invites = room as ICoopRoomInvites;
@@ -104,6 +87,133 @@ public sealed partial class CoopLobbyPanel
             AlbumImage(online ? "Connection" : "SteamBadge", contents, Vector2.one * (online ? 31 : 48), new Vector2(iconX, -264));
         }
         AlbumButton(LocalizationKeys.CoopBack, 0, -338, 430, Back, art: "Orange");
+    }
+
+    void DrawRoomBrowser(ICoopRooms room)
+    {
+        heading.text = T("coop.browse");
+        var rooms = room.PublicRooms;
+        if (rooms.Count == 0)
+        {
+            string status = !string.IsNullOrEmpty(room.StatusKey) ? room.StatusKey :
+                room.Busy ? LocalizationKeys.CoopWorking : LocalizationKeys.CoopEmpty;
+            var well = AlbumImage("CodeWell", contents, new Vector2(728, 90), new Vector2(0, 40));
+            Text(well.transform, T(status), new Vector2(680, 64), Vector2.zero, 33);
+        }
+        else
+        {
+            DrawScrollingRooms(room);
+            if (!string.IsNullOrEmpty(room.StatusKey)) Note(room.StatusKey);
+        }
+
+        AlbumButton(LocalizationKeys.CoopBack, -277, -320, 375, Back, art: "Orange");
+        AlbumButton(LocalizationKeys.CoopRefresh, 277, -320, 430, room.Search,
+            !room.Busy, art: "Lime", icon: "Search");
+    }
+
+    float roomScrollOffset;
+    const float RoomRowWidth = 832, RoomRowHeight = 77, RoomRowStride = 89;
+
+    sealed class RoomRow
+    {
+        public ulong RoomId;
+        public Button Button;
+        public TMP_Text Host, Occupancy, Locked;
+    }
+
+    void DrawScrollingRooms(ICoopRooms room)
+    {
+        const float height = 450;
+        var viewport = Rect("Room list", contents, new Vector2(RoomRowWidth + 24, height), new Vector2(0, 38));
+        viewport.gameObject.AddComponent<Image>().color = Color.clear;
+        viewport.gameObject.AddComponent<RectMask2D>();
+        var scroll = viewport.gameObject.AddComponent<ScrollRect>();
+        scroll.horizontal = false;
+        scroll.movementType = ScrollRect.MovementType.Clamped;
+        scroll.scrollSensitivity = RoomRowStride * .8f;
+        scroll.viewport = viewport;
+        var rooms = room.PublicRooms;
+        float length = rooms.Count * RoomRowStride - (RoomRowStride - RoomRowHeight);
+        var list = Rect("Rooms", viewport, new Vector2(RoomRowWidth, Mathf.Max(height, length)), Vector2.zero);
+        list.anchorMin = list.anchorMax = list.pivot = new Vector2(.5f, 1);
+        roomScrollOffset = Mathf.Clamp(roomScrollOffset, 0, Mathf.Max(0, length - height));
+        list.anchoredPosition = new Vector2(0, roomScrollOffset);
+        scroll.content = list;
+
+        if (length > height)
+        {
+            var track = Rect("Room scrollbar", contents, new Vector2(30, height), new Vector2(RoomRowWidth / 2 + 27, 38));
+            var rail = track.gameObject.AddComponent<Image>();
+            rail.sprite = AlbumArt("Blue");
+            rail.type = Image.Type.Sliced;
+            rail.pixelsPerUnitMultiplier = 6;
+            rail.color = new Color(.27f, .38f, .5f);
+            var handle = Rect("Thumb", track, Vector2.zero, Vector2.zero);
+            handle.anchorMin = Vector2.zero;
+            handle.anchorMax = Vector2.one;
+            handle.offsetMin = new Vector2(3, 3);
+            handle.offsetMax = new Vector2(-3, -3);
+            var thumb = handle.gameObject.AddComponent<Image>();
+            thumb.sprite = rail.sprite;
+            thumb.type = Image.Type.Sliced;
+            thumb.pixelsPerUnitMultiplier = rail.pixelsPerUnitMultiplier;
+            var bar = track.gameObject.AddComponent<Scrollbar>();
+            bar.targetGraphic = thumb;
+            bar.direction = Scrollbar.Direction.BottomToTop;
+            bar.handleRect = handle;
+            scroll.verticalScrollbar = bar;
+        }
+
+        var rows = new RoomRow[Mathf.Min(rooms.Count, Mathf.CeilToInt(height / RoomRowStride) + 1)];
+        for (int i = 0; i < rows.Length; i++) rows[i] = CreateRoomRow(list, room);
+        int lastFirst = -1;
+        void BindVisibleRows()
+        {
+            roomScrollOffset = list.anchoredPosition.y;
+            int first = Mathf.Clamp(Mathf.FloorToInt(roomScrollOffset / RoomRowStride), 0, Mathf.Max(0, rooms.Count - rows.Length));
+            if (first == lastFirst) return;
+            lastFirst = first;
+            for (int i = 0; i < rows.Length && first + i < rooms.Count; i++)
+            {
+                var row = rows[i];
+                var item = rooms[first + i];
+                row.RoomId = item.Id;
+                row.Host.text = CoopSession.SingleLineName(item.HostName);
+                row.Occupancy.text = Localization.Format("coop.room_players", item.Players, item.Capacity);
+                row.Locked.gameObject.SetActive(item.PasswordRequired);
+                row.Button.name = item.HostName + "   " + item.Players + " / " + item.Capacity + (item.PasswordRequired ? " · " + row.Locked.text : "");
+                ((RectTransform)row.Button.transform).anchoredPosition = new Vector2(0, -(first + i) * RoomRowStride);
+            }
+        }
+        BindVisibleRows();
+        scroll.onValueChanged.AddListener(_ => BindVisibleRows());
+    }
+
+    RoomRow CreateRoomRow(RectTransform parent, ICoopRooms room)
+    {
+        var row = new RoomRow();
+        var button = Button("", 0, 0, RoomRowWidth, () => room.Join(row.RoomId), !room.Busy, parent: parent);
+        row.Button = button;
+        SetAlbumButtonState(button, !room.Busy, "Blue");
+        var tile = (RectTransform)button.transform;
+        tile.anchorMin = tile.anchorMax = tile.pivot = new Vector2(.5f, 1);
+        tile.sizeDelta = new Vector2(RoomRowWidth, RoomRowHeight);
+        button.image.type = Image.Type.Sliced;
+        button.image.pixelsPerUnitMultiplier = 2;
+        row.Host = button.GetComponentInChildren<TMP_Text>();
+        row.Host.rectTransform.sizeDelta = new Vector2(356, 60);
+        row.Host.rectTransform.anchoredPosition = new Vector2(-208, 1);
+        row.Host.alignment = TextAlignmentOptions.MidlineLeft;
+        row.Host.fontSizeMin = 16;
+        var well = AlbumImage("CodeWell", tile, new Vector2(378, 49), new Vector2(172, 0));
+        AlbumImage("Members", well.transform, Vector2.one * 26, new Vector2(-166, 0));
+        row.Occupancy = Text(well.transform, "", new Vector2(166, 42), new Vector2(-60, 0), 24);
+        row.Occupancy.alignment = TextAlignmentOptions.MidlineLeft;
+        row.Locked = Text(well.transform, T(LocalizationKeys.CoopLocked), new Vector2(155, 42), new Vector2(102, 0), 22);
+        row.Locked.alignment = TextAlignmentOptions.MidlineRight;
+        row.Locked.color = new Color(1f, .85f, .43f);
+        Text(tile, "›", new Vector2(37, 48), new Vector2(381, 2), 39);
+        return row;
     }
 
     void DrawCreateRoom(ICoopRooms room)

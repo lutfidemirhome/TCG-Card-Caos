@@ -6,7 +6,7 @@ using UnityEngine.UI;
 
 public sealed partial class CoopLobbyPanel : MonoBehaviour
 {
-    const int RoomsPerPage = 4;
+    const int FriendsPerPage = 4;
     GameObject overlay;
     RectTransform panel, contents;
     CanvasGroup menuGroup;
@@ -158,11 +158,16 @@ public sealed partial class CoopLobbyPanel : MonoBehaviour
         overlay.AddComponent<CanvasGroup>().ignoreParentGroups = true;
         var blocker = overlay.AddComponent<Image>();
         blocker.color = new Color(.035f, .055f, .09f, .9f);
-        panel = Rect("Panel", shade, new Vector2(940, 820), Vector2.zero);
-        var image = panel.gameObject.AddComponent<Image>();
-        SettingsArt.Apply(image, SettingsArt.Panel, new Color(.14f, .20f, .28f));
-        image.preserveAspect = false;
-        heading = Text(panel, string.Empty, new Vector2(760, 80), new Vector2(0, 326), 64);
+        var backdrop = Rect("Album backdrop", shade, Vector2.zero, Vector2.zero);
+        backdrop.anchorMin = Vector2.zero;
+        backdrop.anchorMax = Vector2.one;
+        backdrop.offsetMin = backdrop.offsetMax = Vector2.zero;
+        var dim = backdrop.gameObject.AddComponent<Image>();
+        dim.color = new Color(0, 0, 0, .36f);
+        dim.raycastTarget = false;
+        panel = Rect("Panel", shade, new Vector2(1190, 854), Vector2.zero);
+        albumCover = panel.gameObject.AddComponent<Image>();
+        heading = Text(panel, string.Empty, new Vector2(472, 80), new Vector2(0, 336), 64);
         overlay.SetActive(false);
     }
 
@@ -192,12 +197,12 @@ public sealed partial class CoopLobbyPanel : MonoBehaviour
             wasPrompt = prompt;
             if (prompt) creating = false;
         }
-        bool isHome = !wardrobe && room?.InRoom != true && !prompt && !creating && !(browsing && room?.Online == true);
+        bool roomBrowser = browsing && room?.Online == true && !room.InRoom && !prompt && !creating && !wardrobe;
+        bool isHome = !wardrobe && room?.InRoom != true && !prompt && !creating && !roomBrowser;
         bool createForm = creating && room?.InRoom != true && !prompt;
-        bool inLobby = room?.InRoom == true && !(viewingFriends && room is ICoopRoomInvites);
-        SetAlbumLayout(isHome, isHome || wardrobe || createForm || inLobby);
+        bool friendList = viewingFriends && room?.InRoom == true && room is ICoopRoomInvites;
+        SetAlbumLayout(isHome, !wardrobe && (roomBrowser || prompt || friendList));
         contents = Rect("Room controls", panel, panel.sizeDelta, Vector2.zero);
-        heading.rectTransform.anchoredPosition = new Vector2(0, showingAlbum ? 336 : 326);
         heading.text = T(LocalizationKeys.CoopTitle);
         if (wardrobe) { DrawWardrobe(); return; }
         if (room?.InRoom == true)
@@ -214,26 +219,8 @@ public sealed partial class CoopLobbyPanel : MonoBehaviour
         if (createForm) { DrawCreateRoom(room); return; }
         if (prompt) { DrawPasswordPrompt(room); return; }
 
-        bool online = room?.Online == true;
-        if (browsing && online)
-        {
-            heading.text = T("coop.browse");
-            Button(T(LocalizationKeys.CoopRefresh), 0, 207, 360, () => { page = 0; room.Search(); }, !room.Busy);
-            Paginate(room.PublicRooms.Count);
-            for (int i = page * RoomsPerPage; i < Mathf.Min((page + 1) * RoomsPerPage, room.PublicRooms.Count); i++)
-            {
-                var item = room.PublicRooms[i];
-                string lockLabel = item.PasswordRequired ? " · " + T(LocalizationKeys.CoopLocked) : string.Empty;
-                Button(item.HostName + "   " + item.Players + " / " + item.Capacity + lockLabel, 0, 111 - (i % RoomsPerPage) * 74, 670, () => room.Join(item.Id), !room.Busy);
-            }
-            if (!string.IsNullOrEmpty(room.StatusKey)) Note(room.StatusKey);
-        }
-        else
-        {
-            DrawAlbumHome(room, online);
-            return;
-        }
-        Button(T(LocalizationKeys.CoopBack), 0, -306, 340, Back, backButton: true);
+        if (roomBrowser) DrawRoomBrowser(room);
+        else DrawAlbumHome(room, room?.Online == true);
     }
 
     void DrawLobby(ICoopRooms room)
@@ -579,31 +566,54 @@ public sealed partial class CoopLobbyPanel : MonoBehaviour
     {
         heading.text = T(LocalizationKeys.CoopInvite);
         invites.GetOnlineFriends(friends);
-        Paginate(friends.Count);
-        if (friends.Count == 0) Text(contents, T("coop.no_friends"), new Vector2(730, 85), new Vector2(0, 100), 34);
-        for (int i = page * RoomsPerPage; i < Mathf.Min((page + 1) * RoomsPerPage, friends.Count); i++)
+        DrawFriendPages(friends.Count);
+        if (friends.Count == 0)
+        {
+            var well = AlbumImage("CodeWell", contents, new Vector2(788, 92), new Vector2(0, 52));
+            Text(well.transform, T("coop.no_friends"), new Vector2(742, 66), Vector2.zero, 34);
+        }
+        for (int i = page * FriendsPerPage; i < Mathf.Min((page + 1) * FriendsPerPage, friends.Count); i++)
         {
             var friend = friends[i];
             bool sent = invitations.Contains(friend.Id);
-            Button(friend.Name + (sent ? "  · " + T("coop.invited") : ""), 0, 208 - (i % RoomsPerPage) * 75, 670, () =>
+            var button = AlbumButton(null, 0, 202 - (i % FriendsPerPage) * 90, 802, () =>
             {
                 if (invites.InviteFriend(friend.Id)) invitations.Add(friend.Id);
                 MarkDirty();
-            }, !sent);
+            }, !sent, icon: "Members", caption: friend.Name);
+            button.image.type = Image.Type.Sliced;
+            button.image.pixelsPerUnitMultiplier = 2;
+            var name = button.GetComponentInChildren<TMP_Text>();
+            name.rectTransform.sizeDelta = new Vector2(540, 55);
+            name.rectTransform.anchoredPosition = new Vector2(-64, 1);
+            name.alignment = TextAlignmentOptions.MidlineLeft;
+            if (sent)
+            {
+                var status = Text(button.transform, T("coop.invited"), new Vector2(148, 50), new Vector2(300, 1), 25);
+                status.alignment = TextAlignmentOptions.MidlineRight;
+            }
+            else AlbumImage("Add", button.transform, Vector2.one * 25, new Vector2(356, 0));
         }
-        Button(T(LocalizationKeys.CoopInviteSteam), 0, -113, 365, room.Invite);
         if (!string.IsNullOrEmpty(room.StatusKey)) Note(room.StatusKey);
-        Button(T(LocalizationKeys.CoopBack), 0, -306, 340, Back, backButton: true);
+        AlbumButton(LocalizationKeys.CoopBack, -277, -320, 375, Back, art: "Orange");
+        AlbumButton(LocalizationKeys.CoopInviteSteam, 277, -320, 450, room.Invite, art: "Lime", icon: "SteamBadge");
     }
 
-    void Paginate(int count)
+    void DrawFriendPages(int count)
     {
-        int pages = Mathf.Max(1, (count + RoomsPerPage - 1) / RoomsPerPage);
+        int pages = Mathf.Max(1, (count + FriendsPerPage - 1) / FriendsPerPage);
         page = Mathf.Clamp(page, 0, pages - 1);
         if (pages == 1) return;
-        Button("‹", -150, -182, 85, () => { page--; MarkDirty(); }, page > 0);
-        Text(contents, (page + 1) + " / " + pages, new Vector2(170, 48), new Vector2(0, -182), 30);
-        Button("›", 150, -182, 85, () => { page++; MarkDirty(); }, page < pages - 1);
+        void Arrow(string glyph, int direction, bool enabled)
+        {
+            void Turn() { page += direction; MarkDirty(); }
+            var arrow = WardrobeButton(glyph, contents, direction * 150, -157, 75, 55, Turn, enabled ? "Blue" : "Disabled");
+            arrow.interactable = enabled;
+        }
+        Arrow("‹", -1, page > 0);
+        AlbumImage("CharacterPlate", contents, new Vector2(132, 56), new Vector2(0, -157));
+        Text(contents, (page + 1) + " / " + pages, new Vector2(118, 48), new Vector2(0, -157), 30);
+        Arrow("›", 1, page < pages - 1);
     }
 
     void OpenCreate()
@@ -618,38 +628,39 @@ public sealed partial class CoopLobbyPanel : MonoBehaviour
     {
         bool busy = room?.Busy == true;
         bool available = room?.Online == true;
-        Text(contents, T(LocalizationKeys.CoopLocked), new Vector2(750, 65), new Vector2(0, 224), 42);
-        Text(contents, T(LocalizationKeys.CoopPassword), new Vector2(740, 54), new Vector2(0, 24), 32);
-        var input = InputField(available && !busy, true, 610, new Vector2(0, -40));
+        heading.text = T(LocalizationKeys.CoopLocked);
+        Text(contents, T(LocalizationKeys.CoopPassword), new Vector2(660, 60), new Vector2(0, 104), 38);
+        var input = InputField(available && !busy, true, 630, new Vector2(0, 28));
         Action submit = () =>
         {
             if (room?.Online == true && !room.Busy && formPassword.Length > 0)
                 room.SubmitPassword(formPassword);
         };
-        var confirm = Button(T(LocalizationKeys.CoopJoin), 0, -155, 380, submit, available && !busy && formPassword.Length > 0);
+        var confirm = AlbumButton(LocalizationKeys.CoopJoin, 277, -320, 410, submit,
+            available && !busy && formPassword.Length > 0, art: "Lime", icon: "Members");
         input.onValueChanged.AddListener(value =>
         {
             formPassword = value;
-            confirm.interactable = available && !busy && value.Length > 0;
+            bool canJoin = available && !busy && value.Length > 0;
+            if (canJoin != confirm.interactable) SetAlbumButtonState(confirm, canJoin, "Lime");
         });
         input.onSubmit.AddListener(_ => { if (confirm.IsInteractable()) submit(); });
-        RoomFormStatus(room);
-        Button(T(LocalizationKeys.CoopBack), 0, -306, 340, Back, backButton: true);
+        RoomFormStatus(room, -57);
+        AlbumButton(LocalizationKeys.CoopBack, -277, -320, 375, Back, art: "Orange");
     }
 
-    void RoomFormStatus(ICoopRooms room)
+    void RoomFormStatus(ICoopRooms room, float y = -244)
     {
-        if (room?.Online != true) Note(LocalizationKeys.CoopOffline);
+        if (room?.Online != true) Note(LocalizationKeys.CoopOffline, y);
         else if (room?.StatusKey == LocalizationKeys.CoopFailed || room?.StatusKey == LocalizationKeys.CoopWorking
-            || room?.StatusKey == LocalizationKeys.CoopWrongPassword) Note(room.StatusKey);
+            || room?.StatusKey == LocalizationKeys.CoopWrongPassword) Note(room.StatusKey, y);
     }
 
     TMP_InputField InputField(bool enabled, bool password, float width, Vector2 position)
     {
         var box = Rect(password ? "Password" : "Room code", contents, new Vector2(width, 66), position);
         var background = box.gameObject.AddComponent<Image>();
-        if (showingAlbum) background.sprite = AlbumArt("CodeWell");
-        else background.color = new Color(.08f, .12f, .24f);
+        background.sprite = AlbumArt("CodeWell");
         var viewport = Rect("Viewport", box, box.sizeDelta - new Vector2(36, 6), Vector2.zero);
         viewport.gameObject.AddComponent<RectMask2D>();
         var label = Text(viewport, string.Empty, viewport.sizeDelta, Vector2.zero, 34);
@@ -672,14 +683,12 @@ public sealed partial class CoopLobbyPanel : MonoBehaviour
     static string T(string key) => Localization.Get(key);
     static void BindCaption(Component control, string key) =>
         control.GetComponentInChildren<TMP_Text>(true).gameObject.AddComponent<LocalizedText>().SetKey(key);
-    void Note(string key) => Text(contents, T(key), new Vector2(790, 55), new Vector2(0, -244), 28);
+    void Note(string key, float y = -244) => Text(contents, T(key), new Vector2(790, 55), new Vector2(0, y), 28);
 
-    Button Button(string caption, float x, float y, float width, Action click, bool enabled = true, bool backButton = false, Transform parent = null)
+    Button Button(string caption, float x, float y, float width, Action click, bool enabled = true, Transform parent = null)
     {
         RectTransform rect = Rect("Button", parent ? parent : contents, new Vector2(width, 66), new Vector2(x, y));
         var image = rect.gameObject.AddComponent<Image>();
-        SettingsArt.Apply(image, backButton ? SettingsArt.ButtonCancel : SettingsArt.ButtonSave, new Color(.22f, .52f, .73f));
-        image.preserveAspect = false;
         var button = rect.gameObject.AddComponent<Button>();
         button.targetGraphic = image;
         button.interactable = enabled;

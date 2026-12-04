@@ -17,6 +17,10 @@ public class FirstPersonController : MonoBehaviour
     [Header("Jump")]
     [SerializeField] KeyCode jumpKey = KeyCode.Space;
     [SerializeField] float jumpHeight = 1.1f;
+    const float DoubleTapWindow = .30f;
+    const float GalleryRailClearance = 2.3f;
+    const float GlideFallSpeed = 3f;
+    const float GlideSpeedMultiplier = 1.7f;
 
     [Header("Look")]
     [SerializeField] float mouseSensitivity = 2f;
@@ -37,6 +41,8 @@ public class FirstPersonController : MonoBehaviour
     bool _cursorLocked;
     bool _runToggled;
     bool _jumpInProgress;
+    float _secondPressRemaining;
+    bool _boostedJump;
     public bool IsLongJumpInProgress => _jumpInProgress && MinorSkillProgress.IsUnlocked(MinorSkillProgress.LongJump);
     public bool IsRunning => _runToggled && MinorSkillProgress.IsUnlocked(MinorSkillProgress.Run);
     public float WalkingSpeed => walkSpeed;
@@ -75,7 +81,7 @@ public class FirstPersonController : MonoBehaviour
             cameraTransform.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
 
         _runToggled = false;
-        _jumpInProgress = false;
+        EndJump();
         _controller.enabled = wasEnabled;
     }
 
@@ -172,7 +178,11 @@ public class FirstPersonController : MonoBehaviour
 
     void OnApplicationFocus(bool focused)
     {
-        if (!focused) ResetZoom();
+        if (!focused)
+        {
+            _secondPressRemaining = 0f;
+            ResetZoom();
+        }
     }
 
     void Update()
@@ -180,7 +190,10 @@ public class FirstPersonController : MonoBehaviour
         // Hand layout runs in LateUpdate and must see this frame's zoom.
         UpdateCameraZoom();
         if (GamePause.IsPaused || GameSceneLoader.IsLoading || !CardInstancedRenderManager.IsGameplayReady)
+        {
+            _secondPressRemaining = 0f;
             return;
+        }
 
         Vector3 previousPosition = transform.position;
         Quaternion previousRotation = transform.rotation;
@@ -253,11 +266,25 @@ public class FirstPersonController : MonoBehaviour
         if (IsPackOpenMovementLocked())
             return false;
 
+        if (_jumpInProgress)
+        {
+            if (_secondPressRemaining <= 0f || _controller.isGrounded || _verticalVelocity <= 0f
+                || !ShopDogArea.TryGetTopDeck(out float deckHeight))
+                return false;
+
+            _secondPressRemaining = 0f;
+            _boostedJump = true;
+            float rise = Mathf.Max(0f, deckHeight + GalleryRailClearance - _controller.bounds.min.y);
+            _verticalVelocity = Mathf.Max(_verticalVelocity, Mathf.Sqrt(-2f * gravity * rise));
+            return true;
+        }
         if (!_controller.isGrounded)
             return false;
 
         _verticalVelocity = Mathf.Sqrt(jumpHeight * PlayerJumpSkill.HeightMultiplier * -2f * gravity);
         _jumpInProgress = true;
+        _secondPressRemaining = CoopSession.InShop && MinorSkillProgress.IsUnlocked(MinorSkillProgress.LongJump)
+            ? DoubleTapWindow : 0f;
         return true;
     }
 
@@ -272,11 +299,14 @@ public class FirstPersonController : MonoBehaviour
 
     internal void ApplyMoveInput(float inputX, float inputZ, float deltaTime)
     {
+        _secondPressRemaining = Mathf.Max(0f, _secondPressRemaining - deltaTime);
         Vector3 input = new Vector3(inputX, 0f, inputZ);
         if (input.sqrMagnitude > 1f)
             input.Normalize();
 
         float speed = CurrentMoveSpeed;
+        bool gliding = _boostedJump && _verticalVelocity <= 0f;
+        if (gliding) speed *= GlideSpeedMultiplier;
         Vector3 direction = transform.right * input.x + transform.forward * input.z;
         Vector3 move = direction * speed;
 
@@ -287,14 +317,25 @@ public class FirstPersonController : MonoBehaviour
                 _verticalVelocity = -Mathf.Max(2f, move.magnitude * 1.35f);
         }
 
-        _verticalVelocity += gravity * deltaTime;
-        move.y = _verticalVelocity;
+        float previousVerticalVelocity = _verticalVelocity;
+        _verticalVelocity += gravity * (gliding ? .4f : 1f) * deltaTime;
+        if (gliding) _verticalVelocity = Mathf.Max(_verticalVelocity, -GlideFallSpeed);
+        move.y = _boostedJump ? (previousVerticalVelocity + _verticalVelocity) * .5f : _verticalVelocity;
 
         CollisionFlags collisions = _controller.Move(move * deltaTime);
         if ((collisions & CollisionFlags.Below) != 0 && _verticalVelocity <= 0f)
-            _jumpInProgress = false;
+            EndJump();
         if ((collisions & CollisionFlags.Above) != 0 && _verticalVelocity > 0f)
+        {
             _verticalVelocity = 0f;
+            _secondPressRemaining = 0f;
+        }
+    }
+
+    void EndJump()
+    {
+        _jumpInProgress = _boostedJump = false;
+        _secondPressRemaining = 0f;
     }
 
     void SetCursorLocked(bool locked)
@@ -306,7 +347,7 @@ public class FirstPersonController : MonoBehaviour
 
     void OnDisable()
     {
-        _jumpInProgress = false;
+        EndJump();
         ResetZoom();
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;

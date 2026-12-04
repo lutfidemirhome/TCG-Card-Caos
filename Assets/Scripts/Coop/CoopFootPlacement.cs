@@ -213,7 +213,21 @@ public sealed class CoopFootPlacement : MonoBehaviour
                 grade = Mathf.Abs(front - back) / .44f;
                 if (Mathf.Abs(front - back) > .08f) uphill = front > back ? heading : -heading;
             }
-            stairBlend = Mathf.MoveTowards(stairBlend, Mathf.Max(approachGrade, Mathf.InverseLerp(.16f, .82f, grade)), 7f * dt);
+            float weight = Mathf.Max(approachGrade, Mathf.InverseLerp(.16f, .82f, grade));
+            // Give the walking clip a full step to take over on the flat landing.
+            stairBlend = Mathf.MoveTowards(stairBlend, weight, (steppingDown && weight < stairBlend ? 3.5f : 7f) * dt);
+        }
+        else if (!FeetReleased && steppingDown && stairBlend > 0f && hasFloor)
+        {
+            if (Time.time >= nextLookAhead)
+            {
+                nextLookAhead = Time.time + .09f;
+                approachGrade = TryGround(root - heading * .48f, root.y, out float rear)
+                    && TryGround(root + heading * .22f, root.y, out float front)
+                    && Mathf.Abs(rear - floorHeight) < .07f && Mathf.Abs(front - floorHeight) < .07f ? 0f : 1f;
+            }
+            if (approachGrade <= 0f)
+                stairBlend = Mathf.MoveTowards(stairBlend, 0f, 3.5f * dt);
         }
 
         float floorOffset = hasFloor && !FeetReleased ? Mathf.Clamp(floorHeight - root.y, -.09f, .05f) : 0f;
@@ -317,10 +331,10 @@ public sealed class CoopFootPlacement : MonoBehaviour
             float run = Vector3.Dot(candidate - supporting.contact, heading);
             if (run < .105f || run > stride + .15f || !FlatSupport(moving, candidate, root.y, out float y)) continue;
             Vector3 toeAxis = transform.TransformDirection(moving.toeAxis);
-            if (!TryGround(candidate + toeAxis * .11f, root.y, out float ball)) continue;
+            if (!StepGround(candidate + toeAxis * .11f, root.y, out float ball)) continue;
             // A rigid sole can overhang the open side. Its outer front corner must not extend
             // under the next, higher nosing when the shoe rolls into the loaded pose.
-            float intrusion = TryGround(candidate + toeAxis * moving.toeReach + uphill * .015f, root.y, out float nose)
+            float intrusion = StepGround(candidate + toeAxis * moving.toeReach + uphill * .015f, root.y, out float nose)
                 ? Mathf.Max(0f, nose - ball - .08f) : 0f;
             float rise = (y - supporting.contact.y) * (steppingDown ? -1f : 1f);
             if (rise < -.12f || rise > stride * (.245f / TreadDepth) + .15f) continue;
@@ -333,8 +347,7 @@ public sealed class CoopFootPlacement : MonoBehaviour
         }
         if (float.IsPositiveInfinity(best))
         {
-            swingTo = supporting.contact + heading * stride + transform.right *
-                Vector3.Dot(moving.thigh.position - supporting.thigh.position, transform.right);
+            swingTo = nominal;
             if (FlatSupport(moving, swingTo, root.y, out float y)) swingTo.y = y;
         }
         stepDistance = Mathf.Clamp(Vector3.Dot(swingTo - root, heading) - .10f, stride - .09f, stride + .10f);
@@ -347,7 +360,7 @@ public sealed class CoopFootPlacement : MonoBehaviour
         for (int i = 0; i < foot.flatSole.Length; i++)
         {
             Vector3 offset = transform.TransformDirection(foot.flatSole[i]);
-            if (TryGround(ankle + offset + uphill * .012f, rootY, out float y))
+            if (StepGround(ankle + offset + uphill * .012f, rootY, out float y))
                 required = Mathf.Max(required, y - offset.y + .009f);
         }
         return !float.IsNegativeInfinity(required);
@@ -554,4 +567,9 @@ public sealed class CoopFootPlacement : MonoBehaviour
 
     bool TryGround(Vector3 point, float rootY, out float height)
         => shop.TryFootHeight(point, rootY, out height);
+
+    // The body can still be on the upper tread when planning two treads ahead.
+    // Extend only the footfall probe. Grounding and airborne detection use the normal range.
+    bool StepGround(Vector3 point, float rootY, out float height)
+        => shop.TryFootHeight(point, rootY, out height, steppingDown ? .85f : 0f);
 }

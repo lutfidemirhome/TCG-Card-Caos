@@ -7,6 +7,12 @@ using UnityEngine.UI;
 [DefaultExecutionOrder(-80)]
 public sealed class MinorSkillUnlockView : MonoBehaviour
 {
+    const string CoopJumpDescription = "minor.skill1.coop_description";
+    internal static string DescriptionKey(int skill) =>
+        skill == MinorSkillProgress.LongJump && CoopSession.InShop
+            ? CoopJumpDescription
+            : "minor.skill" + (skill + 1) + ".description";
+
     public static MinorSkillUnlockView Instance { get; private set; }
     public static event System.Action<int> Dismissed;
     static int _closedFrame = -1;
@@ -15,6 +21,8 @@ public sealed class MinorSkillUnlockView : MonoBehaviour
     readonly Queue<int> _pending = new Queue<int>(MinorSkillProgress.Count);
     GameObject _panel;
     RectTransform _body, _root;
+    RectTransform _closeRect;
+    Vector2 _closePosition;
     TMP_Text _title, _message, _closeLabel;
     Image _icon;
     GameObject _iconBackground;
@@ -49,6 +57,8 @@ public sealed class MinorSkillUnlockView : MonoBehaviour
         _iconBackground = transform.Find("Panel/Body/IconBackground")?.gameObject;
         _closeLabel = transform.Find("Panel/Body/Close/Label").GetComponent<TMP_Text>();
         var close = transform.Find("Panel/Body/Close").GetComponent<Button>();
+        _closeRect = (RectTransform)close.transform;
+        _closePosition = _closeRect.anchoredPosition;
         close.onClick.AddListener(Close);
         SkillPanelButtonFeedback.Ensure(close);
         foreach (TMP_Text text in GetComponentsInChildren<TMP_Text>(true)) UiMenuFont.Apply(text);
@@ -147,8 +157,11 @@ public sealed class MinorSkillUnlockView : MonoBehaviour
         bool introduction = _skill == -2;
         _icon.gameObject.SetActive(!introduction);
         if (_iconBackground != null) _iconBackground.SetActive(!introduction);
-        _message.rectTransform.anchoredPosition = new Vector2(76f, introduction ? -148f : -280f);
-        _message.rectTransform.sizeDelta = new Vector2(648f, introduction ? 220f : 100f);
+        string description = introduction ? null : DescriptionKey(_skill);
+        bool coopJump = description == CoopJumpDescription;
+        _closeRect.anchoredPosition = _closePosition + (coopJump ? Vector2.down * 38f : Vector2.zero);
+        _message.rectTransform.anchoredPosition = coopJump ? new Vector2(44, -267) : new Vector2(76f, introduction ? -148f : -280f);
+        _message.rectTransform.sizeDelta = coopJump ? new Vector2(712, 151) : new Vector2(648f, introduction ? 220f : 100f);
         _message.enableAutoSizing = true;
         _message.fontSizeMin = 20f; _message.fontSizeMax = 28f;
         if (introduction)
@@ -162,7 +175,7 @@ public sealed class MinorSkillUnlockView : MonoBehaviour
         string key = "minor.skill" + (_skill + 1);
         _icon.sprite = GetMinorSkillIcon(_skill);
         _message.text = Localization.Format("minor.unlock.message", Localization.Get(key + ".name"))
-            + "\n" + Localization.Get(key + ".description");
+            + "\n" + Localization.Get(description);
         _closeLabel.text = Localization.Get("minor.unlock.close");
     }
 

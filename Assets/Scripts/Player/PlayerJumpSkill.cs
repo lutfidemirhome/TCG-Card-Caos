@@ -1,6 +1,5 @@
 /// <summary>
-/// One Space press jumps normally until the Long Jump chest is opened.
-/// Unlocking restores the original enhanced height; never adds an airborne jump.
+/// Height of the grounded jump, shared by the solo and co-op controllers.
 /// </summary>
 public static class PlayerJumpSkill
 {

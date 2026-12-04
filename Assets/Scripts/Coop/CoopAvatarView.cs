@@ -89,6 +89,7 @@ public sealed class CoopAvatarView : MonoBehaviour
     internal float StackHalfDepth { get; set; }
     CoopFootPlacement footPlacement;
     TMPro.TextMeshPro nameplate;
+    SpriteRenderer speakingIcon;
     Bounds nameGlyphs;
     Rect screenName;
     float nameCapHeight, liftedPixels;
@@ -201,8 +202,15 @@ public sealed class CoopAvatarView : MonoBehaviour
             if (walkingBackwards) direction = -direction;
             bodyYaw = Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
         }
+        bool reaching = Time.time < reachUntil;
+        if (reaching)
+        {
+            Vector3 target = transform.InverseTransformDirection(reachTarget - transform.position);
+            bodyYaw = target.x * target.x + target.z * target.z > .0025f
+                ? Mathf.Atan2(target.x, target.z) * Mathf.Rad2Deg : 0f;
+        }
         Model.transform.localRotation = Quaternion.RotateTowards(Model.transform.localRotation,
-            Quaternion.Euler(0f, bodyYaw, 0f), 380f * dt);
+            Quaternion.Euler(0f, bodyYaw, 0f), (reaching ? 720f : 380f) * dt);
         rig.SetFloat(Moving, speed);
         // A room member advertises the actual unlocked run toggle. Speed alone
         // cannot distinguish a quick ordinary walk from a deliberate jog.
@@ -231,6 +239,7 @@ public sealed class CoopAvatarView : MonoBehaviour
         namedPlayers.Remove(this);
         liftedPixels = 0f;
         if (nameplate) nameplate.enabled = false;
+        if (speakingIcon) speakingIcon.enabled = false;
     }
 
     void RegisterNameplate()
@@ -257,6 +266,10 @@ public sealed class CoopAvatarView : MonoBehaviour
             // TMP's world-space font scale is one tenth of its point size.
             var face = nameplate.font.faceInfo;
             nameCapHeight = Mathf.Max(.001f, nameplate.fontSize * .1f * face.scale * face.capLine / face.pointSize);
+            speakingIcon = new GameObject("Speaking icon").AddComponent<SpriteRenderer>();
+            speakingIcon.transform.SetParent(tag.transform, false);
+            speakingIcon.sprite = Resources.Load<Sprite>("UI/CoopMic");
+            speakingIcon.enabled = false;
         }
         if (namePlayerId != playerId)
         {
@@ -302,6 +315,8 @@ public sealed class CoopAvatarView : MonoBehaviour
         Vector3 anchor = NamePosition();
         Vector3 pixel = observer ? observer.WorldToScreenPoint(anchor) : Vector3.zero;
         nameplate.enabled = observer && pixel.z >= observer.nearClipPlane && pixel.z <= observer.farClipPlane;
+        var voice = CoopSession.ShopRoster as ICoopVoiceSettings;
+        speakingIcon.enabled = nameplate.enabled && voice?.VoiceEnabled == true && voice.IsSpeaking(namePlayerId);
         if (!nameplate.enabled)
         {
             liftedPixels = 0f;
@@ -315,6 +330,18 @@ public sealed class CoopAvatarView : MonoBehaviour
         float pixelsPerGlyphUnit = scale / unitsPerPixel;
         Vector3 min = nameGlyphs.min * pixelsPerGlyphUnit;
         Vector3 size = nameGlyphs.size * pixelsPerGlyphUnit;
+        if (speakingIcon.enabled && speakingIcon.sprite)
+        {
+            float diameter = nameCapHeight * 1.2f;
+            float gap = nameCapHeight * .28f;
+            float centerY = nameGlyphs.center.y;
+            speakingIcon.transform.localPosition = new Vector3(nameGlyphs.max.x + gap + diameter * .5f, centerY, 0);
+            speakingIcon.transform.localScale = Vector3.one * (diameter / speakingIcon.sprite.bounds.size.y);
+            size.x += (gap + diameter) * pixelsPerGlyphUnit;
+            float top = Mathf.Max(min.y + size.y, (centerY + diameter * .5f) * pixelsPerGlyphUnit);
+            min.y = Mathf.Min(min.y, (centerY - diameter * .5f) * pixelsPerGlyphUnit);
+            size.y = top - min.y;
+        }
         var rect = new Rect(pixel.x + min.x, pixel.y + headClearance / unitsPerPixel + min.y, size.x, size.y);
         float baseY = rect.y;
         rect.y += Mathf.MoveTowards(liftedPixels, 0f, 180f * Time.unscaledDeltaTime);
@@ -355,8 +382,13 @@ public sealed class CoopAvatarView : MonoBehaviour
         if (Time.time < reachUntil && upper && forearm && hand)
         {
             float blend = Mathf.SmoothStep(0, 1, Mathf.Min(Time.time - reachStarted, reachUntil - Time.time) * 7f);
+            Vector3 forward = Model.transform.forward;
+            Vector3 toward = Vector3.ProjectOnPlane(reachTarget - transform.position, Vector3.up);
+            if (toward.sqrMagnitude > .0025f)
+                blend *= Mathf.InverseLerp(0f, .75f, Vector3.Dot(forward, toward.normalized));
             if (spine && chest && reachTarget.y < spine.position.y)
-                Aim(spine, chest, transform.up + transform.forward * (.63f * blend));
+                Aim(spine, chest, Vector3.Slerp((chest.position - spine.position).normalized,
+                    Vector3.up + forward * .63f, blend));
             Aim(upper, forearm, Vector3.Lerp(forearm.position - upper.position, reachTarget - upper.position, blend));
             Aim(forearm, hand, Vector3.Lerp(hand.position - forearm.position, reachTarget - forearm.position, blend));
         }

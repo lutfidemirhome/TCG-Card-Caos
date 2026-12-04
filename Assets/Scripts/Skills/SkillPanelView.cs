@@ -254,7 +254,7 @@ public sealed class SkillPanelView : MonoBehaviour
             bool unlocked = MinorSkillProgress.IsUnlocked(_selectedMinor);
             string minorKey = "minor.skill" + (_selectedMinor + 1);
             Set(_name, Localization.Get(unlocked ? minorKey + ".name" : "minor.locked.name"));
-            Set(_description, Localization.Get(unlocked ? minorKey + ".description" : "minor.locked.description"));
+            Set(_description, Localization.Get(unlocked ? MinorSkillUnlockView.DescriptionKey(_selectedMinor) : "minor.locked.description"));
             _selectedIcon.sprite = unlocked ? GetMinorSkillIcon(_selectedMinor) : _minorLock;
             _selectedIcon.rectTransform.localScale = _selectedIconBaseScale * (unlocked ? 1f : MinorLockScale);
             _selectedIcon.color = Color.white;

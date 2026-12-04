@@ -21,6 +21,7 @@ public class LoadGamePanelView : MonoBehaviour
     [SerializeField] GameObject emptyHint;
 
     string _pendingSlotId;
+    bool _albumStyled;
 
     public bool IsOpen => root != null && root.activeSelf;
 
@@ -166,6 +167,11 @@ public class LoadGamePanelView : MonoBehaviour
             gameObject.SetActive(true);
 
         transform.SetAsLastSibling();
+        if (!_albumStyled)
+        {
+            SaveSlotAlbumLayout.Apply(transform, cancelButton, confirmView);
+            _albumStyled = true;
+        }
         EnsureCancelLabel();
         EnsureTitle();
         HideConfirm();
