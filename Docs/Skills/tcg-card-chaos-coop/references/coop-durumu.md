@@ -7,7 +7,8 @@
 ## Oyuncunun gördüğü davranış
 
 - **Misafirin Q atışı.** Kart misafirin bakış yönüne göre, kendi ekranındaki elinden çıkar. Ardışık atışlarda her kart elden hemen ayrılır. Ev sahibi çıkış konumunu doğrular, fiziği ve son iniş konumunu belirler. Misafir geciken uçuş örnekleri arasında kartı kısa süre hareket ettirir. Reddedilen atışta yer ayrılmış kart ele geri gelir.
-- **Takım arkadaşının açtığı yetenek.** Dört yan becerinin sandığı açıldığında veya beş ana beceriden biri ilk kez satın alındığında odadaki diğer oyuncular açan kişinin adını, yeteneğin simgesini, adını ve ne işe yaradığını görür. Yükseltmeler bildirim çıkarmaz. Kaydı sürdürürken ve odaya sonradan girerken eski açılışlar yeniden gösterilmez.
+- **Takım arkadaşının açtığı yetenek.** Dört yan becerinin sandığı açıldığında veya beş ana beceriden biri ilk kez satın alındığında odadaki diğer oyuncular açan kişinin adını, yeteneğin simgesini, adını ve ne işe yaradığını görür.
+- **Yetenek seviyesi yükseltildiğinde.** Ev sahibi satın almayı onaylayınca diğer oyuncuların ekranının sağ ortasında yarı saydam siyah bir bildirim çıkar. Oyuncunun adı takım renginde görünür. Alt satırda yetenek ve yeni seviyesi yazar. Bildirim her oyuncunun seçtiği dilde gösterilir ve oynanış sırasında 4,5 saniye kalır. Arka arkaya gelen yükseltmeler sırayla gösterilir. Kayda dönen veya sonradan katılan oyuncuya önceki açılışlar ve yükseltmeler tekrar gösterilmez.
 - **Ortak dükkânın bitişi.** Son kart ve son dolap tamamlanınca takım “Son kart da yerini buldu!” başlıklı, birlikte oynayanlara hitap eden iki paragraflık mesajı görür. Başlık ve metin 12 dilde ayrı co-op anahtarlarıyla çevrilir. Tek oyunculu bitişi kendi metnini ve panel ölçülerini kullanır.
 - **Kesintili konuşma.** Steam ses paketleri konuşmacıya göre kısa süre sıralanır. Alıcı 100 ms başlangıç tamponundan ses aygıtının o anda çalacağı kadar örnek okur. Gerçek iki PC testinde ses iki yöne ulaşmıştı. Bu düzenlemenin ardından gerçek mikrofonlarla akıcılığın yeniden dinlenmesi bekleniyor.
 - **Takım arkadaşlarının sesi.** Co-op mağazasında Esc → Ayarlar ekranından gelen konuşmaların ses düzeyi %0–200 arasında ayarlanır. İlk değer %125’tir. Kaydırırken değişiklik anında duyulur. Kaydet tercihi o bilgisayarda saklar, Geri önceki düzeyi geri getirir. Ana Ses, konuşmalar dahil tüm oyunun çıkışını kontrol eder.
@@ -78,6 +79,8 @@
 | Köpek ve başarımlar | `Assets/Scripts/Environment/ShopDogArea.cs`, `Assets/Scripts/Cards/CoopShopProgress.cs`, `Assets/Scripts/Skills/SteamSkillAchievements.cs`, `Assets/SteamIntegration/SteamSkillAchievementsProvider.cs` |
 
 ## Test yolu ve son doğrulama
+
+- **Yetenek yükseltme bildirimi, 6 Aralık 2026.** Dört sessiz yerel oyuncuyla ilk açılış, ardından iki farklı misafirin aldığı 2. ve 3. seviyeler doğrulandı. Her yükseltmede üç takım arkadaşı bildirimi gördü. Bildirim süre sonunda kapandı. Aynı ağ iletisi ve durum bilgisi yeniden gönderildiğinde bir kez daha görünmedi. Türkçe oyun görüntüsü ve dört oyuncunun sonuçları `Library/CoopShopQA/20261206-232012-0fadef83/skills` altında. Unity PlayMode testinde beş yeteneğin 2. ve son seviyeleri 12 dilde metin alanına sığdı. Panelin altındaki denetim tıklanabildi. Ölçümler `Library/CoopSkillNoticeUI/layout.tsv` içinde. Bu değişiklik için iki ayrı Steam hesabıyla doğrulama bir sonraki paketle yapılacak.
 
 - **RC2 paket doğrulaması.** `co-op` dalında 113/113 PlayMode testi geçti (`Library/SteamRC2GitCompat/Editor/suite.xml`). Masaüstündeki `TCG-Card-Chaos-2.0.0-RC2.zip` içindeki 226 dosya ve açılan 226 kopya kaynakla SHA-256 üzerinden doğrulandı. ZIP’in SHA-256 değeri `644C39E0A565248E04B880416225AA23E3768095F557D789575A2E6F1D85DBD1`.
 

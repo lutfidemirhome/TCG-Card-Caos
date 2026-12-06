@@ -30,6 +30,7 @@ Bu projede co-op işine başlarken çalıştığın proje kopyasındaki `AGENTS.
 - İki gerçek Steam hesabıyla uçtan uca bağlantı, ses ve başarım doğrulamasını co-op tamamlandığında, yayın öncesinde yap. Sesli dinleme testi için kullanıcının son ses testi isteğini bekle.
 
 - Misafirin Q atışında iki ardışık kartı ilk onay gelmeden elden çıkar. Geciken ve sırası bozulan hareket örnekleriyle çıkış yönünü, kartın havadayken hareketini ve iki taraftaki iniş konumunu karşılaştır. Ortak becerilerde `skills` senaryosuyla açan kişinin adını ve dokuz becerinin açıklamasını dene. Kayıttan son üç kartı yerleştiren `dense-resume` senaryosu her katılımcının co-op bitiş metnini görmesini de doğrular.
+- Yetenek yükseltmesini hem ev sahibi hem de misafirle dene. İlk satın almada açıklama penceresini, sonraki seviyelerde yalnızca diğer oyunculara giden sağ kenar bildirimini kontrol et. Arka arkaya gelen bildirimlerin sırayla okunabildiğini ve uzun çevirilerin alana sığdığını doğrula.
 
 ## Co-op performansını karşılaştırma
 

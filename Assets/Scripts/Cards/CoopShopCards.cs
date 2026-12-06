@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using UnityEngine;
 
-public enum CoopCardAction : byte { Sync, Take, Collect, Throw, Shelve, OpenPack, CancelPack, Return, Denied, PackClaimed, PackReleased, Held, OnShelf, Flight, Ground, Motion, Progress, TakeKey, DropKey, UseKey, KeyHeld, KeyGround, KeyUsed, AssemblePickup, SkillUpgrade, SkillUse, SkillGrant, SkillResult, SkillReply, SkillSnapshot, SkillHandGrant, SkillHandResult, SnapshotSkip, DogPose }
+public enum CoopCardAction : byte { Sync, Take, Collect, Throw, Shelve, OpenPack, CancelPack, Return, Denied, PackClaimed, PackReleased, Held, OnShelf, Flight, Ground, Motion, Progress, TakeKey, DropKey, UseKey, KeyHeld, KeyGround, KeyUsed, AssemblePickup, SkillUpgrade, SkillUse, SkillGrant, SkillResult, SkillReply, SkillSnapshot, SkillHandGrant, SkillHandResult, SnapshotSkip, DogPose, SkillUpgradeNotice }
 
 [StructLayout(LayoutKind.Sequential, Pack = 1)]
 public struct CoopCardMessage
@@ -46,6 +46,7 @@ public sealed partial class CoopShopCards : IDisposable
         public uint Sent, Acknowledged;
         public float LastAdvance, RetryAfter;
         public bool HandsReady;
+        public readonly Queue<CoopCardMessage> SkillUpgradeNotices = new Queue<CoopCardMessage>();
         public List<CoopCardMessage> Snapshot;
         public uint SnapshotEnd;
         public int SnapshotIndex;
@@ -340,6 +341,12 @@ public sealed partial class CoopShopCards : IDisposable
     public void Receive(ulong sender, CoopCardMessage m)
     {
         if (!IsMember(sender)) return;
+        if (m.Action == CoopCardAction.SkillUpgradeNotice)
+        {
+            if (local != host && sender == host && m.Card == stream)
+                ShowSkillUpgrade(m.Actor, m.PhysicalPose, m.Request);
+            return;
+        }
         if (m.Action >= CoopCardAction.SkillUpgrade && m.Action <= CoopCardAction.SkillHandResult)
         {
             ReceiveRoomSkill(sender, m);

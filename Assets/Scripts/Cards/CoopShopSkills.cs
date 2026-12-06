@@ -23,6 +23,7 @@ public sealed partial class CoopShopCards
     readonly uint[] skillVersions = new uint[SkillCatalog.Count];
     readonly uint[] seenSkillSnapshots = new uint[SkillCatalog.Count];
     readonly ulong[] skillUnlockers = new ulong[SkillCatalog.Count];
+    readonly HashSet<(int skill, int level)> shownSkillUpgrades = new HashSet<(int, int)>();
     readonly SkillCall[] skillCalls = new SkillCall[SkillCatalog.Count];
     readonly SkillLease[] skillLeases = new SkillLease[SkillCatalog.Count];
     readonly Dictionary<(ulong, int), CoopCardMessage> skillReplies = new Dictionary<(ulong, int), CoopCardMessage>();
@@ -97,6 +98,7 @@ public sealed partial class CoopShopCards
             return;
         }
         if (m.Action == CoopCardAction.SkillResult) return;
+        int purchasedLevel = 0;
         bool eligible = SkillsReady && m.Revision == skillVersions[skill] && lease == null;
         if (eligible && m.Action == CoopCardAction.SkillUse && SkillProgress.CanUse(skill))
         {
@@ -114,7 +116,8 @@ public sealed partial class CoopShopCards
             if (upgraded)
             {
                 skillVersions[skill]++;
-                if (SkillProgress.Level(skill) == 1)
+                purchasedLevel = SkillProgress.Level(skill);
+                if (purchasedLevel == 1)
                 {
                     skillUnlockers[skill] = actor;
                     if (actor != local) MinorSkillUnlockView.Instance?.QueueTeamUnlock(skill, false, actor);
@@ -127,6 +130,29 @@ public sealed partial class CoopShopCards
         PublishSkill(skill);
         if (m.Action == CoopCardAction.SkillGrant) GrantOtherHands(lease);
         DeliverSkill(actor, m);
+        if (purchasedLevel > 1) NotifySkillUpgrade(actor, skill, purchasedLevel);
+    }
+
+    void NotifySkillUpgrade(ulong actor, int skill, int level)
+    {
+        // The receipt belongs to the recipient's current shop visit. A new stream
+        // gets current skill levels through snapshots without replaying purchases.
+        var notice = new CoopCardMessage { Action = CoopCardAction.SkillUpgradeNotice,
+            Actor = actor, PhysicalPose = (byte)skill, Request = (uint)level };
+        foreach (ulong peer in members)
+        {
+            if (peer == local || peer == actor || !cursors.TryGetValue(peer, out var cursor) || !cursor.HandsReady) continue;
+            notice.Card = cursor.Stream;
+            cursor.SkillUpgradeNotices.Enqueue(notice);
+        }
+        ShowSkillUpgrade(actor, skill, (uint)level);
+    }
+
+    void ShowSkillUpgrade(ulong actor, int skill, uint level)
+    {
+        if (actor == 0 || actor == local || !IsSkill(skill) || level < 2 || level > SkillCatalog.MaxLevel(skill)) return;
+        if (shownSkillUpgrades.Add((skill, (int)level)))
+            CoopSkillUpgradeNotice.Show(actor, skill, (int)level);
     }
 
     void ClientSkillReply(CoopCardMessage m)

@@ -31,6 +31,7 @@ public static class LocalizationKeys
     public const string CoopOverlay = "coop.overlay";
     public const string CoopHostLeft = "coop.host_left";
     public const string CoopDisconnected = "coop.disconnected";
+    public const string CoopSkillUpgraded = "coop.skill_upgraded";
     public const string GameCompleteTitle = "game_complete.title";
     public const string GameCompleteMessage = "game_complete.message";
     public const string CoopCompleteTitle = "coop.complete.title";

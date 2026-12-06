@@ -35,6 +35,15 @@ public sealed partial class CoopShopCards
     void SendCatchup(ulong peer, ReplayCursor cursor)
     {
         if (Time.unscaledTime < cursor.RetryAfter) return;
+        while (cursor.SkillUpgradeNotices.Count != 0)
+        {
+            if (!trySendCatchup(peer, cursor.SkillUpgradeNotices.Peek()))
+            {
+                cursor.RetryAfter = Time.unscaledTime + .05f;
+                return;
+            }
+            cursor.SkillUpgradeNotices.Dequeue();
+        }
         if (revision - Math.Max(cursor.SnapshotEnd, cursor.Acknowledged) > CompactAfter * 8)
         {
             cursor.Sent = cursor.Acknowledged;
