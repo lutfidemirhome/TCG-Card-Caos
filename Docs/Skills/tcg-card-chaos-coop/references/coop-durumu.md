@@ -79,6 +79,8 @@
 
 ## Test yolu ve son doğrulama
 
+- **RC2 paket doğrulaması.** `co-op` dalında 113/113 PlayMode testi geçti (`Library/SteamRC2GitCompat/Editor/suite.xml`). Masaüstündeki `TCG-Card-Chaos-2.0.0-RC2.zip` içindeki 226 dosya ve açılan 226 kopya kaynakla SHA-256 üzerinden doğrulandı. ZIP’in SHA-256 değeri `644C39E0A565248E04B880416225AA23E3768095F557D789575A2E6F1D85DBD1`.
+
 - **Steam 2.0.0 RC2, 6 Aralık 2026.** Windows x64 oyuncusu `Builds/Steam-Coop-2.0.0-RC2/Content` içine alındı. BuildReport 3 dakika 59 saniye, 0 hata ve 5 uyarı kaydetti. Uyarılar NotoSansSC içe aktarması, 26 modelin çarpışma verisi ve üç shader ile ilgiliydi. Dört sahne, Steam App ID 5125130, normal ses çıkışı, yeni konuşma ayarı ve Q atışı derlenen dosyalardan kontrol edildi. İki PC’de aynı RC2 paketiyle misafirin hızlı Q atışı, takım yetenek bildirimi ve gerçek mikrofonla iki yönlü konuşma yeniden denenecek.
 
 - **Yerel test kaynakları.** İki pencereyle Steam olmadan oynama araçları, yetenek ve bitiş ekranı için genişletilmiş senaryolar ve ses düzeyi ölçümleri bu bilgisayardaki `codex/yerel-coop-testleri-rc2` dalında saklanır. `co-op` dalı iki gerçek Steam hesabıyla oynanan sürümün kaynağıdır.
