@@ -89,8 +89,10 @@ public sealed partial class CoopShopCards
         states[m.Card] = m;
         bool heldKey = m.Action == CoopCardAction.KeyHeld;
         key.SetRoomPose(heldKey && m.Actor != local, m.Action == CoopCardAction.KeyGround, m.Position, m.Rotation);
-        MinorSkillProgress.ApplyRoomKey(key.SkillIndex, heldKey && m.Actor == local, m.Action == CoopCardAction.KeyUsed,
+        bool newlyUnlocked = MinorSkillProgress.ApplyRoomKey(key.SkillIndex, heldKey && m.Actor == local, m.Action == CoopCardAction.KeyUsed,
             !restoring && m.Actor == local);
+        if (newlyUnlocked && !restoring && m.Actor != 0 && m.Actor != local)
+            MinorSkillUnlockView.Instance?.QueueTeamUnlock(key.SkillIndex, true, m.Actor);
         return true;
     }
 }

@@ -46,7 +46,6 @@ public class InGamePauseView : MonoBehaviour
         Wire(resumeButton, Resume);
         if (CoopSession.InShop)
         {
-            if (saveButton) saveButton.interactable = CoopSession.Rooms?.IsHost == true;
             if (loadButton)
             {
                 loadButton.interactable = CoopSession.ShopRoster != null;
@@ -171,7 +170,12 @@ public class InGamePauseView : MonoBehaviour
 
     public void Show()
     {
-        if (CoopSession.InShop) SetSaveCaption(LocalizationKeys.PauseSave);
+        if (CoopSession.InShop)
+        {
+            bool isHost = CoopSession.Rooms?.IsHost == true;
+            if (saveButton) saveButton.gameObject.SetActive(isHost);
+            if (isHost) SetSaveCaption(LocalizationKeys.PauseSave);
+        }
         WelcomePopupView.CoverForPause();
         DemoCompleteView.CoverForPause();
 
@@ -299,7 +303,7 @@ public class InGamePauseView : MonoBehaviour
             settingsPanel = SettingsPanelView.Ensure(transform);
 
         if (settingsPanel != null)
-            settingsPanel.Show();
+            settingsPanel.Show(CoopSession.InShop);
     }
 
     void OnQuit()

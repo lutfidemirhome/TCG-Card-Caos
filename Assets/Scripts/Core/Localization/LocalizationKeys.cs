@@ -33,6 +33,8 @@ public static class LocalizationKeys
     public const string CoopDisconnected = "coop.disconnected";
     public const string GameCompleteTitle = "game_complete.title";
     public const string GameCompleteMessage = "game_complete.message";
+    public const string CoopCompleteTitle = "coop.complete.title";
+    public const string CoopCompleteMessage = "coop.complete.message";
     // Main menu buttons
     public const string MenuContinue = "menu.continue";
     public const string MenuNewGame = "menu.new_game";
@@ -114,6 +116,8 @@ public static class LocalizationKeys
     public const string SettingsMaster = "settings.master";
     public const string SettingsMusic = "settings.music";
     public const string SettingsSfx = "settings.sfx";
+    public const string SettingsVoiceVolume = "settings.voice_volume";
+    public const string SettingsPercent = "settings.percent";
     public const string SettingsQualityLow = "settings.quality_low";
     public const string SettingsQualityMedium = "settings.quality_medium";
     public const string SettingsQualityHigh = "settings.quality_high";

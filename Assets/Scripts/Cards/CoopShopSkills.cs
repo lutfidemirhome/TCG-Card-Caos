@@ -22,6 +22,7 @@ public sealed partial class CoopShopCards
 
     readonly uint[] skillVersions = new uint[SkillCatalog.Count];
     readonly uint[] seenSkillSnapshots = new uint[SkillCatalog.Count];
+    readonly ulong[] skillUnlockers = new ulong[SkillCatalog.Count];
     readonly SkillCall[] skillCalls = new SkillCall[SkillCatalog.Count];
     readonly SkillLease[] skillLeases = new SkillLease[SkillCatalog.Count];
     readonly Dictionary<(ulong, int), CoopCardMessage> skillReplies = new Dictionary<(ulong, int), CoopCardMessage>();
@@ -110,7 +111,15 @@ public sealed partial class CoopShopCards
         else
         {
             bool upgraded = eligible && m.Action == CoopCardAction.SkillUpgrade && SkillProgress.UpgradeLocally(skill);
-            if (upgraded) skillVersions[skill]++;
+            if (upgraded)
+            {
+                skillVersions[skill]++;
+                if (SkillProgress.Level(skill) == 1)
+                {
+                    skillUnlockers[skill] = actor;
+                    if (actor != local) MinorSkillUnlockView.Instance?.QueueTeamUnlock(skill, false, actor);
+                }
+            }
             m.Action = CoopCardAction.SkillReply;
             m.Position.x = upgraded ? 1f : 0f;
         }
@@ -225,7 +234,7 @@ public sealed partial class CoopShopCards
 
     CoopCardMessage SkillSnapshot(int skill) => new CoopCardMessage {
         Action = CoopCardAction.SkillSnapshot, PhysicalPose = (byte)skill,
-        Request = ++snapshotSerial, Revision = skillVersions[skill], Position = new Vector3(SkillProgress.Level(skill),
+        Request = ++snapshotSerial, Revision = skillVersions[skill], Actor = skillUnlockers[skill], Position = new Vector3(SkillProgress.Level(skill),
         SkillProgress.Cooldown(skill), SkillProgress.ActiveTime(skill)), Velocity = new Vector3(SkillProgress.CompletedRows, 0f, 0f)
     };
 
@@ -235,6 +244,8 @@ public sealed partial class CoopShopCards
         if (m.Request <= seenSkillSnapshots[i] || !(m.Position.x >= 0f && m.Position.x <= SkillCatalog.MaxLevel(i))
             || !(m.Position.y >= 0f && m.Position.y <= SkillCatalog.MaxCooldown(i)) || !(m.Position.z >= 0f && m.Position.z <= 60f)
             || !(m.Velocity.x >= 0f && m.Velocity.x < 100000f)) return;
+        // The first state is the joining player's baseline, including unlocks from a saved shop.
+        bool newlyUnlocked = seenSkillSnapshots[i] != 0 && SkillProgress.Level(i) == 0 && m.Position.x >= 1;
         seenSkillSnapshots[i] = m.Request;
         skillVersions[i] = m.Revision;
         bool ready = SkillsReady;
@@ -243,5 +254,7 @@ public sealed partial class CoopShopCards
         bool changed = guestRows < (int)m.Velocity.x;
         guestRows = Math.Max(guestRows, (int)m.Velocity.x);
         SkillProgress.SetRoomSkill(i, (int)m.Position.x, m.Position.y, m.Position.z, changed);
+        if (newlyUnlocked && m.Actor != 0 && m.Actor != local)
+            MinorSkillUnlockView.Instance?.QueueTeamUnlock(i, false, m.Actor);
     }
 }

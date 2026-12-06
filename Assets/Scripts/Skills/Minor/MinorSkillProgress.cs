@@ -58,7 +58,7 @@ public static class MinorSkillProgress
 
     internal static void RefreshRoomKeys() => Changed?.Invoke();
 
-    internal static void ApplyRoomKey(int index, bool owned, bool unlocked, bool showUnlock)
+    internal static bool ApplyRoomKey(int index, bool owned, bool unlocked, bool showUnlock)
     {
         int bit = 1 << index;
         bool formerlyUnlocked = IsUnlocked(index);
@@ -66,6 +66,7 @@ public static class MinorSkillProgress
         _unlockedSkills = unlocked ? _unlockedSkills | bit : _unlockedSkills & ~bit;
         Changed?.Invoke();
         if (unlocked && !formerlyUnlocked && showUnlock) Unlocked?.Invoke(index);
+        return unlocked && !formerlyUnlocked;
     }
 
     public static void PrepareForSceneReload()

@@ -132,6 +132,17 @@ public class CoopLobbyNavigationTests
         .Single(b => b.GetComponentInChildren<TMP_Text>()?.text == text);
     void Click(string key) => ButtonWith(Localization.Get(key)).onClick.Invoke();
 
+    Button PublicRoomCard(bool locked = false)
+    {
+        var list = menu.GetComponentsInChildren<ScrollRect>().Single(scroll => scroll.name == "Room list");
+        var row = list.content.GetComponentsInChildren<Button>().Single(button =>
+            button.GetComponentsInChildren<TMP_Text>().Any(label => label.text == "Public shop"));
+        var captions = row.GetComponentsInChildren<TMP_Text>().Select(label => label.text).ToArray();
+        Assert.That(captions, Does.Contain(Localization.Format("coop.room_players", 1, 4)));
+        Assert.That(captions.Contains(Localization.Get(LocalizationKeys.CoopLocked)), Is.EqualTo(locked));
+        return row;
+    }
+
     [UnityTest]
     public IEnumerator OfflineLobbyShowsSteamStatusAndOnlyCharacterAndBackAreActionable()
     {
@@ -143,7 +154,7 @@ public class CoopLobbyNavigationTests
             yield return null;
             var enabled = overlay.GetComponentsInChildren<Button>().Where(b => b.IsInteractable());
             Assert.That(enabled.Select(b => b.GetComponentInChildren<TMP_Text>().text), Is.EquivalentTo(new[] {
-                Localization.Get("coop.character"), Localization.Get(LocalizationKeys.CoopBack)
+                Localization.Get("coop.select_character"), Localization.Get(LocalizationKeys.CoopBack)
             }));
             Assert.That(overlay.GetComponentsInChildren<TMP_Text>().Any(label =>
                 label.text == Localization.Get(LocalizationKeys.CoopOffline)), Is.True);
@@ -270,7 +281,7 @@ public class CoopLobbyNavigationTests
         }
         try
         {
-            yield return CheckScreen(LocalizationKeys.CoopTitle, "coop.character", "coop.browse", "coop.room_code", LocalizationKeys.CoopCreate);
+            yield return CheckScreen(LocalizationKeys.CoopTitle, "coop.select_character", "coop.browse", "coop.room_code", LocalizationKeys.CoopCreate);
             Click(LocalizationKeys.CoopCreate);
             yield return CheckScreen(LocalizationKeys.CoopPublic, LocalizationKeys.CoopPrivate, LocalizationKeys.CoopOptionalPassword);
             Click(LocalizationKeys.CoopBack);
@@ -278,7 +289,7 @@ public class CoopLobbyNavigationTests
             room.RequiresPassword = true;
             Click("coop.browse");
             yield return CheckScreen("coop.browse", LocalizationKeys.CoopRefresh);
-            ButtonWith("Public shop   1 / 4 · " + Localization.Get(LocalizationKeys.CoopLocked)).onClick.Invoke();
+            PublicRoomCard(locked: true).onClick.Invoke();
             yield return CheckScreen(LocalizationKeys.CoopPassword, LocalizationKeys.CoopLocked, LocalizationKeys.CoopJoin);
         }
         finally { Localization.SetLanguagePreview(original); }
@@ -292,13 +303,13 @@ public class CoopLobbyNavigationTests
         {
             Click("coop.browse");
             yield return null;
-            ButtonWith("Public shop   1 / 4").onClick.Invoke();
+            PublicRoomCard().onClick.Invoke();
             yield return null;
             Click("coop.character");
             yield return null;
             var preview = menu.GetComponentInChildren<CoopAvatarPreview>();
             ButtonWith("›").onClick.Invoke();
-            int character = (CoopAppearance.Character(CoopAppearance.Selected) + 1) % CoopAppearance.Characters + 1;
+            int character = CoopAppearance.DisplayNumber(CoopAppearance.Selected) % CoopAppearance.Characters + 1;
             for (int i = 0; i < GameLanguages.Count; i++)
             {
                 Localization.SetLanguagePreview((GameLanguage)i);
@@ -307,8 +318,11 @@ public class CoopLobbyNavigationTests
                 Assert.That(ButtonWith(Localization.Get(LocalizationKeys.CoopTitle)), Is.Not.Null);
                 var labels = menu.GetComponentInChildren<CoopLobbyPanel>().transform.Find("Co-op").GetComponentsInChildren<TMP_Text>();
                 var captions = labels.Select(label => label.text).ToArray();
-                foreach (string key in new[] { "coop.character", "wardrobe.customize", "coop.members", "coop.rotate", "coop.apply_look", LocalizationKeys.CoopBack })
+                foreach (string key in new[] { "coop.character", "wardrobe.customize", "coop.members", "coop.apply_look", LocalizationKeys.CoopBack })
                     Assert.That(captions, Does.Contain(Localization.Get(key)), key + " / " + (GameLanguage)i);
+                var rotationHint = menu.GetComponentsInChildren<Image>().Single(image => image.name == "Horizontal rotation hint");
+                Assert.That(rotationHint.sprite, Is.SameAs(Resources.Load<Sprite>("UI/Wardrobe/RotateHorizontal")));
+                Assert.That(rotationHint.sprite, Is.Not.Null);
                 Assert.That(captions, Does.Contain(Localization.Format(LocalizationKeys.CoopCharacterNumber, character)));
                 Assert.That(captions.Count(text => text == "‹"), Is.EqualTo(1));
                 Assert.That(captions.Count(text => text == "›"), Is.EqualTo(1));
@@ -343,7 +357,7 @@ public class CoopLobbyNavigationTests
     [UnityTest]
     public IEnumerator WardrobeCameraFollowsTheLastSelectionAndKeepsTheDragAngle()
     {
-        Click("coop.character");
+        Click("coop.select_character");
         yield return null;
         var preview = menu.GetComponentInChildren<CoopAvatarPreview>();
         var portrait = GameObject.Find("Portrait camera").GetComponent<Camera>();
@@ -407,7 +421,7 @@ public class CoopLobbyNavigationTests
         var language = Localization.CurrentLanguage;
         try
         {
-            Click("coop.character");
+            Click("coop.select_character");
             yield return null;
             Click("wardrobe.customize");
             var root = menu.GetComponentsInChildren<RectTransform>().Single(r => r.name == "Clothing options");
@@ -450,7 +464,7 @@ public class CoopLobbyNavigationTests
             Click(LocalizationKeys.CoopBack);
             yield return null;
             Assert.That(CoopAppearance.Wardrobe, Is.EqualTo(original));
-            Click("coop.character");
+            Click("coop.select_character");
             yield return null;
             Click("wardrobe.customize");
             root = menu.GetComponentsInChildren<RectTransform>().Single(r => r.name == "Clothing options");
@@ -460,7 +474,7 @@ public class CoopLobbyNavigationTests
             Assert.That(CoopAppearance.Wardrobe, Is.EqualTo(expected));
             CoopAppearance.Load();
             Assert.That(CoopAppearance.Wardrobe, Is.EqualTo(expected));
-            Click("coop.character");
+            Click("coop.select_character");
             yield return null;
             Assert.That(Object.FindAnyObjectByType<CoopAvatarView>().Wardrobe, Is.EqualTo(expected));
         }
@@ -490,7 +504,7 @@ public class CoopLobbyNavigationTests
             var button = menu.GetComponentsInChildren<Button>().Single(b => b.name == "Next Skin");
             button.onClick.Invoke();
         }
-        Click("coop.character");
+        Click("coop.select_character");
         yield return null;
         Assert.That(Preview(), Is.EqualTo(old));
         Click("wardrobe.customize");
@@ -514,7 +528,7 @@ public class CoopLobbyNavigationTests
         Assert.That(CoopAppearance.Wardrobe, Is.EqualTo(second));
         Assert.That(CoopAppearance.SavedWardrobe(0), Is.EqualTo(first));
         Assert.That(CoopAppearance.SavedAppearance(0), Is.EqualTo(CoopAppearance.Encode(0, 1)));
-        Click("coop.character");
+        Click("coop.select_character");
         yield return null;
         Click("wardrobe.customize");
         Click("wardrobe.restore");
@@ -524,7 +538,7 @@ public class CoopLobbyNavigationTests
         Click(LocalizationKeys.CoopBack);
         yield return null;
         Assert.That(CoopAppearance.Wardrobe, Is.EqualTo(second), "Cancelling must discard the draft reset.");
-        Click("coop.character");
+        Click("coop.select_character");
         yield return null;
         Click("wardrobe.customize");
         Click("wardrobe.restore");
@@ -544,7 +558,7 @@ public class CoopLobbyNavigationTests
         using var stored = new StoredAppearance();
         byte previousLook = CoopAppearance.Encode(CoopAppearance.Character(original), 1);
         CoopAppearance.Save(previousLook, originalStyle);
-        Click("coop.character");
+        Click("coop.select_character");
         yield return null;
         var name = menu.GetComponentsInChildren<TMP_Text>().Single(t => t.text == room.DisplayName);
         Assert.That(name.richText, Is.False);
@@ -557,7 +571,7 @@ public class CoopLobbyNavigationTests
         yield return null;
         Assert.That(CoopAppearance.Selected, Is.EqualTo(previousLook));
 
-        Click("coop.character");
+        Click("coop.select_character");
         yield return null;
         ButtonWith("›").onClick.Invoke();
         int nextCharacter = (CoopAppearance.Character(previousLook) + 1) % CoopAppearance.Characters;
@@ -570,7 +584,7 @@ public class CoopLobbyNavigationTests
         Assert.That(CoopAppearance.SavedAppearance(CoopAppearance.Character(previousLook)), Is.EqualTo(previousLook));
         Click("coop.browse");
         yield return null;
-        ButtonWith("Public shop   1 / 4").onClick.Invoke();
+        PublicRoomCard().onClick.Invoke();
         yield return null;
         Click("coop.character");
         yield return null;
@@ -587,7 +601,7 @@ public class CoopLobbyNavigationTests
         Click("coop.browse");
         yield return null;
         Assert.That(room.Searches, Is.EqualTo(1));
-        ButtonWith("Public shop   1 / 4").onClick.Invoke();
+        PublicRoomCard().onClick.Invoke();
         yield return null;
         Assert.That(menu.GetComponentsInChildren<TMP_Text>().Any(t => t.text.Contains(room.RoomCode)), Is.False);
         Click("coop.show_code");
@@ -610,15 +624,14 @@ public class CoopLobbyNavigationTests
         room.RequiresPassword = true;
         Click("coop.browse");
         yield return null;
-        string label = "Public shop   1 / 4 · " + Localization.Get(LocalizationKeys.CoopLocked);
-        ButtonWith(label).onClick.Invoke();
+        PublicRoomCard(locked: true).onClick.Invoke();
         yield return null;
         Assert.That(room.NeedsPassword, Is.True);
         Click(LocalizationKeys.CoopBack);
         yield return null;
         Assert.That(room.NeedsPassword, Is.False);
         Assert.That(room.Searches, Is.EqualTo(2));
-        Assert.That(ButtonWith(label).interactable, Is.True);
+        Assert.That(PublicRoomCard(locked: true).interactable, Is.True);
     }
 
     [UnityTest]
@@ -627,8 +640,7 @@ public class CoopLobbyNavigationTests
         room.RequiresPassword = true;
         Click("coop.browse");
         yield return null;
-        string roomLabel = "Public shop   1 / 4 · " + Localization.Get(LocalizationKeys.CoopLocked);
-        ButtonWith(roomLabel).onClick.Invoke();
+        PublicRoomCard(locked: true).onClick.Invoke();
         yield return null;
         Assert.That(menu.GetComponentsInChildren<TMP_InputField>().Single().contentType, Is.EqualTo(TMP_InputField.ContentType.Password));
         room.RejectEntry(LocalizationKeys.CoopRoomUnavailable);
@@ -653,7 +665,7 @@ public class CoopLobbyNavigationTests
         yield return null;
         Click(LocalizationKeys.CoopRefresh);
         yield return null;
-        ButtonWith(roomLabel).onClick.Invoke();
+        PublicRoomCard(locked: true).onClick.Invoke();
         yield return null;
         Assert.That(room.NeedsPassword, Is.True);
     }
@@ -681,7 +693,10 @@ public class CoopLobbyNavigationTests
         ButtonWith("Friend").onClick.Invoke();
         yield return null;
         Assert.That(room.Invited, Is.EqualTo(3UL));
-        Assert.That(ButtonWith("Friend  · " + Localization.Get("coop.invited")).interactable, Is.False);
+        var invitedFriend = ButtonWith("Friend");
+        Assert.That(invitedFriend.interactable, Is.False);
+        Assert.That(invitedFriend.GetComponentsInChildren<TMP_Text>().Select(label => label.text),
+            Does.Contain(Localization.Get("coop.invited")));
         Click(LocalizationKeys.CoopBack);
         yield return null;
         Assert.That(room.InRoom, Is.True);

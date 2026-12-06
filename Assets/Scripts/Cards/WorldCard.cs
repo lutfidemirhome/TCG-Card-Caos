@@ -860,7 +860,18 @@ public class WorldCard : MonoBehaviour, IInteractable, IInteractionHighlight
         transform.localScale = Vector3.one * scale;
     }
 
-    public void DropWithPhysics(Vector3 velocity, float worldScaleTransitionDuration = 0.12f)
+    // Q aims from the first-person card. Transmit its world-display orientation so the
+    // host can release it in that same pose even when the remote avatar's grip differs.
+    internal Quaternion ThrowRotation
+    {
+        get
+        {
+            var face = UsesPsaSlab ? _psaController?.CardRef : _cardVisual;
+            return face ? face.rotation * Quaternion.Inverse(CardArtLibrary.WorldVisualRotation) : transform.rotation;
+        }
+    }
+
+    public void DropWithPhysics(Vector3 velocity, float worldScaleTransitionDuration = 0.12f, Pose? releasePose = null)
     {
         _usesReplicatedPhysicsPose = false;
         ClearSkillPickupMotion();
@@ -869,6 +880,8 @@ public class WorldCard : MonoBehaviour, IInteractable, IInteractionHighlight
         EnsureCardVisual();
         ConvertHandVisualToWorldRoot();
         transform.SetParent(null, true);
+        if (releasePose.HasValue)
+            transform.SetPositionAndRotation(releasePose.Value.position, releasePose.Value.rotation);
 
         // Set the final size before fitting the collider and starting physics. Growing a
         // collider during flight can force it through cards already touching its surface.
@@ -1985,7 +1998,9 @@ public class WorldCard : MonoBehaviour, IInteractable, IInteractionHighlight
         transform.SetPositionAndRotation(worldPosition, worldRotation);
         transform.localScale = Vector3.one * CardDimensions.GroundCardScale;
 
-        if (!UsesPsaSlab)
+        // Networked throws keep their two-sided mesh while following the host's physics.
+        // Destroying it here lets the same frame's refresh rebind a child pending destruction.
+        if (!UsesPsaSlab && !replicatedPhysics)
             ReleaseCardVisual();
 
         RefreshRenderMode();

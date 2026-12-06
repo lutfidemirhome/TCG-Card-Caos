@@ -14,7 +14,7 @@ internal sealed class SteamCoopVoice : IDisposable
     readonly IntPtr outgoing = Marshal.AllocHGlobal(Header + MaxFrame);
     readonly IntPtr[] received = new IntPtr[32];
     readonly Dictionary<ulong, Speaker> playback = new Dictionary<ulong, Speaker>();
-    readonly Dictionary<ulong, uint> latest = new Dictionary<ulong, uint>();
+    readonly Dictionary<ulong, ReceiveStream> streams = new Dictionary<ulong, ReceiveStream>();
     readonly Dictionary<ulong, float> speakingUntil = new Dictionary<ulong, float>();
     readonly Func<ulong, bool> muted;
     readonly List<ulong> departed = new List<ulong>();
@@ -26,24 +26,105 @@ internal sealed class SteamCoopVoice : IDisposable
 
     sealed class Speaker : IDisposable
     {
-        public readonly CoopVoiceBuffer Queue = new CoopVoiceBuffer();
+        public readonly CoopVoiceBuffer Queue;
         readonly GameObject root;
         readonly AudioClip clip;
-        public Speaker()
+        public Speaker(ulong id)
         {
-            root = new GameObject("Co-op voice");
+            root = new GameObject("Co-op voice " + id);
             var source = root.AddComponent<AudioSource>();
             source.playOnAwake = false;
             source.loop = true;
             source.spatialBlend = 0;
             source.ignoreListenerPause = true;
-            clip = AudioClip.Create("Room voice", CoopVoiceBuffer.Rate, 1, CoopVoiceBuffer.Rate, true, Queue.Read);
+            source.priority = 32;
+            Queue = root.AddComponent<CoopVoiceMixer>().Buffer;
+            clip = AudioClip.Create("Voice mixer clock", 512, 1, CoopVoiceBuffer.Rate, false);
             source.clip = clip; source.Play();
         }
         public void Dispose()
         {
             if (root) { root.SetActive(false); UnityEngine.Object.Destroy(root); }
             if (clip) UnityEngine.Object.Destroy(clip);
+        }
+    }
+
+    sealed class ReceiveStream
+    {
+        // Steam voice uses unreliable messages. Give a late syllable a short chance to
+        // catch its successor, then advance even if that packet was permanently lost.
+        const float ReorderSeconds = .06f;
+        struct Frame
+        {
+            public byte[] Data;
+            public int Length;
+            public uint Sequence;
+            public float Received;
+            public bool Play;
+        }
+        readonly Frame[] frames = new Frame[8];
+        readonly SteamCoopVoice owner;
+        readonly ulong speaker;
+        uint next;
+        int count;
+
+        public ReceiveStream(SteamCoopVoice owner, ulong speaker, uint first)
+        {
+            this.owner = owner;
+            this.speaker = speaker;
+            next = first >= 1 && first <= frames.Length ? 1u : first;
+        }
+
+        public void Receive(uint number, IntPtr data, int length, float now, bool play)
+        {
+            if (unchecked((int)(number - next)) < 0) return;
+            for (int i = 0; i < frames.Length; i++)
+                if (frames[i].Length > 0 && frames[i].Sequence == number) return;
+            if (count == frames.Length) Flush(now, true);
+            if (unchecked((int)(number - next)) < 0) return;
+            for (int i = 0; i < frames.Length; i++)
+            {
+                ref Frame frame = ref frames[i];
+                if (frame.Length != 0) continue;
+                if (frame.Data == null || frame.Data.Length < length) frame.Data = new byte[Math.Max(512, length)];
+                Marshal.Copy(data, frame.Data, 0, length);
+                frame.Length = length;
+                frame.Sequence = number;
+                frame.Received = now;
+                frame.Play = play;
+                count++;
+                // The host relays immediately. Each listener handles jitter once, even
+                // when a missing packet is on the upstream leg between two guests.
+                if (owner.local == owner.host) owner.Dispatch(speaker, number, frame.Data, length);
+                break;
+            }
+            Flush(now);
+        }
+
+        public void Flush(float now, bool full = false)
+        {
+            while (count > 0)
+            {
+                int first = -1;
+                float oldest = now;
+                for (int i = 0; i < frames.Length; i++)
+                {
+                    if (frames[i].Length == 0) continue;
+                    if (first < 0 || unchecked(frames[i].Sequence - next) < unchecked(frames[first].Sequence - next)) first = i;
+                    oldest = Math.Min(oldest, frames[i].Received);
+                }
+                ref Frame frame = ref frames[first];
+                if (frame.Sequence != next && !full && now - oldest < ReorderSeconds) return;
+                next = unchecked(frame.Sequence + 1);
+                try { if (frame.Play) owner.Play(speaker, frame.Data, frame.Length); }
+                finally { frame.Length = 0; count--; }
+                full = false;
+            }
+        }
+
+        public void Silence()
+        {
+            for (int i = 0; i < frames.Length; i++) frames[i].Play = false;
         }
     }
 
@@ -69,11 +150,7 @@ internal sealed class SteamCoopVoice : IDisposable
             if (result == EVoiceResult.k_EVoiceResultNotRecording) { draining = false; discardTail = false; }
             if (canTransmit && !discardTail && result == EVoiceResult.k_EVoiceResultOK && bytes > 0 && bytes <= MaxFrame)
             {
-                Marshal.WriteInt64(outgoing, 0, unchecked((long)room));
-                Marshal.WriteInt64(outgoing, 8, unchecked((long)local));
-                Marshal.WriteInt32(outgoing, 16, unchecked((int)++sequence));
-                Marshal.Copy(encoded, 0, IntPtr.Add(outgoing, Header), (int)bytes);
-                Dispatch(local, outgoing, (uint)Header + bytes);
+                Dispatch(local, ++sequence, encoded, (int)bytes);
             }
         }
         int count = SteamNetworkingMessages.ReceiveMessagesOnChannel(Channel, received, received.Length);
@@ -88,29 +165,35 @@ internal sealed class SteamCoopVoice : IDisposable
                 ulong speaker = unchecked((ulong)Marshal.ReadInt64(data, 8));
                 if (!CoopVoiceRoute.Accept(room, unchecked((ulong)Marshal.ReadInt64(data)), local, host, sender, speaker, peers)) continue;
                 uint n = unchecked((uint)Marshal.ReadInt32(data, 16));
-                if (latest.TryGetValue(speaker, out uint previous) && unchecked((int)(n - previous)) <= 0) continue;
-                latest[speaker] = n;
-                if (local == host) Dispatch(speaker, data, (uint)packet.m_cbSize);
-                if (!enabled || muted(speaker)) continue;
-                int length = packet.m_cbSize - Header;
-                Marshal.Copy(IntPtr.Add(data, Header), encoded, 0, length);
-                if (SteamUser.DecompressVoice(encoded, (uint)length, pcm, (uint)pcm.Length, out uint written, CoopVoiceBuffer.Rate)
-                    != EVoiceResult.k_EVoiceResultOK || written == 0) continue;
-                if (!playback.TryGetValue(speaker, out var player)) playback.Add(speaker, player = new Speaker());
-                player.Queue.Write(pcm, (int)written);
-                speakingUntil[speaker] = Time.unscaledTime + .35f;
+                if (!streams.TryGetValue(speaker, out var stream))
+                    streams.Add(speaker, stream = new ReceiveStream(this, speaker, n));
+                stream.Receive(n, IntPtr.Add(data, Header), packet.m_cbSize - Header, Time.unscaledTime, enabled && !muted(speaker));
             }
             finally { SteamNetworkingMessage_t.Release(received[i]); }
         }
+        foreach (var stream in streams.Values) stream.Flush(Time.unscaledTime);
     }
 
-    void Dispatch(ulong speaker, IntPtr packet, uint length)
+    void Play(ulong speaker, byte[] data, int bytes)
     {
+        if (SteamUser.DecompressVoice(data, (uint)bytes, pcm, (uint)pcm.Length, out uint written, CoopVoiceBuffer.Rate)
+            != EVoiceResult.k_EVoiceResultOK || written == 0) return;
+        if (!playback.TryGetValue(speaker, out var player)) playback.Add(speaker, player = new Speaker(speaker));
+        player.Queue.Write(pcm, (int)written);
+        speakingUntil[speaker] = Time.unscaledTime + .35f;
+    }
+
+    void Dispatch(ulong speaker, uint number, byte[] data, int bytes)
+    {
+        Marshal.WriteInt64(outgoing, 0, unchecked((long)room));
+        Marshal.WriteInt64(outgoing, 8, unchecked((long)speaker));
+        Marshal.WriteInt32(outgoing, 16, unchecked((int)number));
+        Marshal.Copy(data, 0, IntPtr.Add(outgoing, Header), bytes);
         foreach (ulong id in peers)
         {
             if (id == local || id == speaker || (local != host && id != host)) continue;
             SteamNetworkingIdentity peer = default; peer.SetSteamID64(id);
-            SteamNetworkingMessages.SendMessageToUser(ref peer, packet, length,
+            SteamNetworkingMessages.SendMessageToUser(ref peer, outgoing, (uint)(Header + bytes),
                 Constants.k_nSteamNetworkingSend_UnreliableNoDelay | Constants.k_nSteamNetworkingSend_AutoRestartBrokenSession, Channel);
         }
     }
@@ -118,12 +201,14 @@ internal sealed class SteamCoopVoice : IDisposable
     public void Silence(ulong id)
     {
         speakingUntil.Remove(id);
+        if (streams.TryGetValue(id, out var stream)) stream.Silence();
         if (playback.TryGetValue(id, out var s)) { s.Dispose(); playback.Remove(id); }
     }
     public void SilenceAll()
     {
         if (recording || draining) discardTail = true;
         if (recording) StopMic();
+        foreach (var stream in streams.Values) stream.Silence();
         foreach (var s in playback.Values) s.Dispose();
         playback.Clear();
         speakingUntil.Clear();
@@ -131,8 +216,8 @@ internal sealed class SteamCoopVoice : IDisposable
     public void UpdateMembers()
     {
         departed.Clear();
-        foreach (var id in latest.Keys) if (!peers.Contains(id)) departed.Add(id);
-        foreach (var id in departed) { latest.Remove(id); Silence(id); }
+        foreach (var id in streams.Keys) if (!peers.Contains(id)) departed.Add(id);
+        foreach (var id in departed) { streams.Remove(id); Silence(id); }
     }
     public void Dispose()
     {

@@ -68,7 +68,12 @@ static class Program
     {
         Check(Audible(listener, speaker), $"missing player {speaker} at {listener}");
         var output = new float[expected.Length / 2];
-        Devices.Sinks[((ulong)listener, (ulong)speaker)].clip.Read(output);
+        var mixer = Devices.Sinks[((ulong)listener, (ulong)speaker)].owner.Mix;
+        mixer(output, 1);
+        // Some assertions deliver a single short syllable without advancing the mixer clock.
+        // Wait through the bounded startup prebuffer in those fixtures.
+        if (expected.Any(value => value != 0))
+            for (int wait = 0; wait < 3 && output.All(value => value == 0); wait++) mixer(output, 1);
         for (int i = 0; i < output.Length; i++)
             if (output[i] != BitConverter.ToInt16(expected, 2 * i) / 32768f)
                 throw new Exception($"PCM mismatch at {listener} from {speaker}, sample {i}");
@@ -76,6 +81,7 @@ static class Program
 
     static void Main(string[] args)
     {
+        CoopVoiceVolume.SetPercent(100);
         foreach (int id in Members.Select(id => (int)id))
         {
             Muted[id] = new();
@@ -143,10 +149,13 @@ static class Program
             Devices.Inbox(4).Enqueue(newest);
             Devices.Inbox(4).Enqueue(delayed);
             Tick(4);
+            Read(4, 2, sample);
             Read(4, 2, other);
             Read(4, 2, new byte[FrameSamples * 2]);
             Tick(2, true, sample); Tick(1); Devices.Inbox(4).Dequeue(); Tick(4);
-            Tick(2, true, other); Tick(1); Tick(4); Read(4, 2, other);
+            Tick(2, true, other); Tick(1); Tick(4);
+            UnityEngine.Time.unscaledTime += .07f;
+            Tick(4); Read(4, 2, other);
             Console.WriteLine("PASS duplicated, out-of-order and dropped voice frames recover without replay");
 
             Devices.Local = 2;

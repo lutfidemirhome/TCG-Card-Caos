@@ -37,11 +37,7 @@ public partial class CoopShopQaPlayer
             yield return WaitForPeers("at-chest-" + index);
             if (peer == actor) Check(net.RequestKeyUse(chest), "open chest " + index);
             while (!MinorSkillProgress.IsUnlocked(index)) yield return null;
-            if (peer == actor)
-            {
-                while (!MinorSkillUnlockView.Instance.IsOpen) yield return null;
-                MinorSkillUnlockView.Instance.Close();
-            }
+            yield return DismissSkillNotice();
             Check(!MinorSkillProgress.HasKey(index) && !mover.IsRunning && !mover.IsLongJumpInProgress,
                 "unlock consumed key without moving any player");
             yield return WaitForPeers("opened-" + index);
@@ -62,7 +58,8 @@ public partial class CoopShopQaPlayer
                 Check(mover.TryJump(), "own Space starts a grounded jump");
                 for (int i = 0; i < 12; i++) mover.ApplyMoveInput(0, 1, 1f / 60f);
                 Check(mover.IsLongJumpInProgress && mover.transform.position.y > origin.y + .5f, "local controller really leaves the floor");
-                Check(!mover.TryJump(), "no second jump in the air");
+                for (int i = 0; i < 8; i++) mover.ApplyMoveInput(0, 0, 1f / 60f);
+                Check(!mover.TryJump(), "a late second press cannot boost the jump");
             }
             yield return WaitForPeers("jump-" + actor);
             if (peer != actor) Check(!mover.IsRunning && !mover.IsLongJumpInProgress && mover.transform.position == origin,
@@ -89,6 +86,7 @@ public partial class CoopShopQaPlayer
             int buyer = skill % 4 + 1;
             if (peer == buyer) Check(SkillProgress.Upgrade(skill), "panel upgrade " + skill);
             while (SkillProgress.Level(skill) != 1) yield return null;
+            if (buyer != peer) yield return DismissSkillNotice();
             Check(SkillProgress.Points == SkillCatalog.Count - skill - 1, "one shared point per purchase");
             yield return WaitForPeers("bought-" + skill);
         }
@@ -144,6 +142,13 @@ public partial class CoopShopQaPlayer
             Record(ability + " applied on peer " + peer + " from peer " + actor);
             yield return WaitForPeers("used-" + ability);
         }
+    }
+
+    IEnumerator DismissSkillNotice()
+    {
+        while (!MinorSkillUnlockView.Instance.IsOpen) yield return null;
+        MinorSkillUnlockView.Instance.Close();
+        yield return null;
     }
 
     void GiveSkillCards(int actor, WorldCard[] pair)

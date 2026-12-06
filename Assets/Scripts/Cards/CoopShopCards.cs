@@ -96,7 +96,7 @@ public sealed partial class CoopShopCards : IDisposable
         if (!pose) return false;
         return HandleRequest(actor, new CoopCardMessage { Action = CoopCardAction.Throw, Card = id,
             Revision = heldCard.Revision, Request = ++nextRequest, Position = pose.position,
-            Rotation = pose.rotation, Velocity = velocity });
+            Rotation = card ? card.ThrowRotation : pose.rotation, Velocity = velocity });
     }
 #endif
     public bool ReadyForInteraction => local == host || sharedProgress.HasValue;
@@ -243,7 +243,7 @@ public sealed partial class CoopShopCards : IDisposable
     public bool RequestThrow(WorldCard card, Vector3 velocity) => Request(new CoopCardMessage
     {
         Action = CoopCardAction.Throw, Card = layout.CardIds[card], Position = card.transform.position,
-        Rotation = card.transform.rotation, Velocity = velocity
+        Rotation = card.ThrowRotation, Velocity = velocity
     });
 
     public static void BindReveal(WorldBoosterPack pack, int index, WorldCard card) => Active?.layout.BindReveal(pack, index, card);
@@ -305,14 +305,27 @@ public sealed partial class CoopShopCards : IDisposable
         request.Revision = previous.Revision;
         pending.Add(request.Card, request);
         if (NeedsSlot(request.Action)) reservations++;
-        if (local != host) { send(host, request); return true; }
+        if (local != host)
+        {
+            if (request.Action == CoopCardAction.Throw && layout.Cards.TryGetValue(request.Card, out var thrown))
+            {
+                // Free the selection for the next Q immediately. Keep its inventory slot
+                // reserved until the host replies, so a denial can always restore the card.
+                if (PlayerCardHand.Instance) PlayerCardHand.Instance.RemoveFromHand(thrown);
+                reservations++;
+                flights.Start(thrown, request);
+                GameSoundEffects.Play(GameSoundEffects.Id.CardThrow);
+            }
+            send(host, request);
+            return true;
+        }
         return HandleRequest(local, request);
     }
 
     void ClearPending(Guid id)
     {
         if (!pending.TryGetValue(id, out var request)) return;
-        if (NeedsSlot(request.Action)) reservations--;
+        if (NeedsSlot(request.Action) || flights.IsPredicted(id)) reservations--;
         pending.Remove(id);
     }
 
@@ -391,7 +404,13 @@ public sealed partial class CoopShopCards : IDisposable
             // Keep the original request until the guest has seen the host's state for the item.
             if (m.Revision <= revision && pending.TryGetValue(m.Card, out var request) && request.Request == m.Request)
             {
+                bool undoThrow = flights.IsPredicted(m.Card);
                 ClearPending(m.Card);
+                if (undoThrow)
+                {
+                    flights.Forget(m.Card);
+                    if (PlayerCardHand.Instance) PlayerCardHand.Instance.RestoreHeldCard(layout.Cards[m.Card]);
+                }
                 if (request.Action == CoopCardAction.UseKey) MinorSkillProgress.RefreshRoomKeys();
             }
             return;
@@ -508,9 +527,6 @@ public sealed partial class CoopShopCards : IDisposable
                     break;
                 case CoopCardAction.Throw:
                     if (!InReach(actor, m.Position) || !(m.Velocity.sqrMagnitude <= 100f) || !UnitRotation(m.Rotation)) return false;
-                    // Every observer starts at their visible hand and follows the same host solver.
-                    m.Position = card.transform.position;
-                    m.Rotation = card.transform.rotation;
                     m.Action = CoopCardAction.Flight;
                     break;
                 case CoopCardAction.Return:
@@ -703,8 +719,9 @@ public sealed partial class CoopShopCards : IDisposable
                 display.Place(card, restoring);
                 break;
             case CoopCardAction.Flight:
-                flights.Start(card, m, !restoring && previous.Action == CoopCardAction.Held);
-                if (!restoring && previous.Action == CoopCardAction.Held) GameSoundEffects.Play(GameSoundEffects.Id.CardThrow);
+                bool predicted = flights.IsPredicted(m.Card);
+                flights.Start(card, m);
+                if (!restoring && !predicted && previous.Action == CoopCardAction.Held) GameSoundEffects.Play(GameSoundEffects.Id.CardThrow);
                 break;
             case CoopCardAction.Ground:
                 flights.Land(card, m);

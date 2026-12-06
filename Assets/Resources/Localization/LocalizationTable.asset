@@ -1923,6 +1923,34 @@ MonoBehaviour:
     - "\u52B9\u679C\u97F3"
     - "\uD6A8\uACFC\uC74C"
     - "\u042D\u0444\u0444\u0435\u043A\u0442\u044B"
+  - key: settings.voice_volume
+    values:
+    - Teammate voice volume
+    - Takım arkadaşlarının sesi
+    - Volume des voix des coéquipiers
+    - Volume voci dei compagni
+    - Lautstärke der Teamstimmen
+    - Volumen de voz del equipo
+    - Volume de voz da equipe
+    - 队友语音音量
+    - 隊友語音音量
+    - チームメイトの音声音量
+    - 팀원 음성 볼륨
+    - Громкость голосов команды
+  - key: settings.percent
+    values:
+    - "{0}%"
+    - "%{0}"
+    - "{0}\u00a0%"
+    - "{0}%"
+    - "{0}\u00a0%"
+    - "{0}\u00a0%"
+    - "{0}%"
+    - "{0}%"
+    - "{0}%"
+    - "{0}%"
+    - "{0}%"
+    - "{0}\u00a0%"
   - key: settings.quality_low
     values:
     - Low
@@ -2665,6 +2693,20 @@ MonoBehaviour:
     - "\u300c{0}\u300d\u3092\u89e3\u653e\u3057\u307e\u3057\u305f\u3002"
     - "{0} \uc2a4\ud0ac\uc744 \ud574\uc81c\ud588\uc2b5\ub2c8\ub2e4."
     - "\u0412\u044b \u0440\u0430\u0437\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u0430\u043b\u0438: {0}."
+  - key: coop.skill_unlocked_by
+    values:
+    - "{0} unlocked {1}"
+    - "{0}, {1} yeteneğini açtı"
+    - "{0} a débloqué {1}"
+    - "{0} ha sbloccato {1}"
+    - "{0} hat {1} freigeschaltet"
+    - "{0} ha desbloqueado {1}"
+    - "{0} desbloqueou {1}"
+    - "{0} 解锁了「{1}」"
+    - "{0} 解鎖了「{1}」"
+    - "{0}が「{1}」を解放しました"
+    - "{0} 님이 ‘{1}’ 스킬을 해제했습니다"
+    - "{0} открывает навык «{1}»"
   - key: minor.unlock.close
     values:
     - "Continue"
@@ -3071,6 +3113,34 @@ MonoBehaviour:
     - "\u3042\u306a\u305f\u306e\u304a\u304b\u3052\u3067\u3001TCG Card \u30b7\u30e7\u30c3\u30d7\u304c\u518d\u3073\u304d\u308c\u3044\u306b\u306a\u308a\u307e\u3057\u305f\uff01\u6839\u6c17\u3088\u304f\u3059\u3079\u3066\u306e\u30ab\u30fc\u30c9\u3092\u6b63\u3057\u3044\u5834\u6240\u306b\u4e26\u3079\u3066\u304f\u308c\u307e\u3057\u305f\u306d\u3002\u672c\u5f53\u306b\u304a\u898b\u4e8b\u3067\u3059\uff01\n\n\u6700\u5f8c\u307e\u3067\u30d7\u30ec\u30a4\u3057\u3066\u304f\u308c\u3066\u3001\u3042\u308a\u304c\u3068\u3046\u3054\u3056\u3044\u307e\u3057\u305f\u3002"
     - "\ub355\ubd84\uc5d0 TCG Card \ub9e4\uc7a5\uc774 \ub2e4\uc2dc \uae54\ub054\ud574\uc84c\uc5b4\uc694! \uc778\ub0b4\uc2ec\uc744 \uac16\uace0 \ubaa8\ub4e0 \uce74\ub4dc\ub97c \uc81c\uc790\ub9ac\uc5d0 \ub193\uc544 \uc8fc\uc168\ub124\uc694. \uc815\ub9d0 \uba4b\uc9c0\uac8c \ud574\ub0b4\uc168\uc5b4\uc694!\n\n\uc800\ud76c \uac8c\uc784\uc744 \ub05d\uae4c\uc9c0 \ud50c\ub808\uc774\ud574 \uc8fc\uc154\uc11c \uac10\uc0ac\ud569\ub2c8\ub2e4."
     - "\u0411\u043b\u0430\u0433\u043e\u0434\u0430\u0440\u044f \u0442\u0435\u0431\u0435 \u0432 \u043d\u0430\u0448\u0435\u043c \u043c\u0430\u0433\u0430\u0437\u0438\u043d\u0435 TCG Card \u0441\u043d\u043e\u0432\u0430 \u043f\u043e\u0440\u044f\u0434\u043e\u043a! \u0422\u044b \u0442\u0435\u0440\u043f\u0435\u043b\u0438\u0432\u043e \u0440\u0430\u0441\u0441\u0442\u0430\u0432\u0438\u043b \u0432\u0441\u0435 \u043a\u0430\u0440\u0442\u044b \u043f\u043e \u043c\u0435\u0441\u0442\u0430\u043c. \u041e\u0442\u043b\u0438\u0447\u043d\u0430\u044f \u0440\u0430\u0431\u043e\u0442\u0430!\n\n\u0421\u043f\u0430\u0441\u0438\u0431\u043e, \u0447\u0442\u043e \u0438\u0433\u0440\u0430\u043b \u0432 \u043d\u0430\u0448\u0443 \u0438\u0433\u0440\u0443 \u0438 \u043f\u0440\u043e\u0448\u0451\u043b \u0435\u0451 \u0434\u043e \u043a\u043e\u043d\u0446\u0430."
+  - key: coop.complete.title
+    values:
+    - "The last card is in place!"
+    - "Son kart da yerini buldu!"
+    - "La dernière carte a trouvé sa place !"
+    - "Anche l’ultima carta è al suo posto!"
+    - "Auch die letzte Karte ist an ihrem Platz!"
+    - "¡La última carta ya está en su sitio!"
+    - "A última carta encontrou seu lugar!"
+    - "最后一张卡牌也归位了！"
+    - "最後一張卡牌也歸位了！"
+    - "最後の1枚も棚に収まりました！"
+    - "마지막 카드도 제자리를 찾았어요!"
+    - "Последняя карта на своём месте!"
+  - key: coop.complete.message
+    values:
+    - "While one of you picked cards up off the floor, another looked for gaps on the shelves. Sometimes a teammate had just the card you needed. Sometimes you made one more trip from floor to floor for that last missing card. Take a look around your shop now. Every card is in place, every shelf is full. You did this together.\n\nThank you for playing TCG Card Chaos together. We hope you had as much fun putting this shop in order as we had making it!"
+    - "Biriniz yerdeki kartları toplarken diğeriniz raflardaki boşlukları aradı. Kimi zaman aradığınız kart bir arkadaşınızın elinden çıktı, kimi zaman son eksik için katları bir kez daha dolaştınız. Şimdi dükkâna bir de böyle bakın. Her kart yerinde, her raf tamam. Bunu birlikte yaptınız.\n\nTCG Card Chaos’u birlikte oynadığınız için teşekkür ederiz. Umarız bu dükkânı toplarken en az bizim onu hazırlarken eğlendiğimiz kadar eğlenmişsinizdir!"
+    - "Pendant qu’un membre de l’équipe ramassait les cartes par terre, un autre repérait les places libres sur les étagères. Parfois, la carte tant cherchée était dans la main d’un camarade. D’autres fois, il a fallu refaire le tour des étages pour trouver la dernière. Regardez votre boutique à présent. Chaque carte est à sa place, chaque étagère est complète. C’est votre œuvre à tous !\n\nMerci d’avoir joué ensemble à TCG Card Chaos. Nous espérons que vous avez pris autant de plaisir à ranger cette boutique que nous à la créer !"
+    - "Mentre uno di voi raccoglieva le carte da terra, un altro cercava gli spazi vuoti sugli scaffali. A volte la carta che cercavate era già in mano a un compagno. Altre volte avete fatto un altro giro dei piani per trovare l’ultima. Guardate il vostro negozio, adesso. Ogni carta è al suo posto, ogni scaffale è completo. Ce l’avete fatta insieme!\n\nGrazie per aver giocato insieme a TCG Card Chaos. Speriamo che mettere in ordine il negozio vi abbia divertito quanto noi ci siamo divertiti a crearlo!"
+    - "Während die einen Karten vom Boden aufgesammelt haben, haben die anderen nach freien Plätzen in den Regalen gesucht. Manchmal hatte jemand genau die Karte auf der Hand, die ihr gesucht habt. Manchmal ging es für die letzte Karte noch einmal durch alle Stockwerke. Schaut euch jetzt in eurem Laden um. Jede Karte ist an ihrem Platz, jedes Regal ist voll. Das habt ihr gemeinsam geschafft!\n\nDanke, dass ihr TCG Card Chaos zusammen gespielt habt. Hoffentlich hattet ihr beim Aufräumen genauso viel Spaß wie wir beim Gestalten des Ladens!"
+    - "Mientras uno recogía las cartas del suelo, otro buscaba huecos en los estantes. A veces, un compañero tenía en la mano justo la carta que buscabais. Otras veces os tocó recorrer todas las plantas una vez más para dar con la última. Mirad ahora vuestra tienda. Cada carta está en su sitio y todas las estanterías están completas. ¡Lo habéis conseguido juntos!\n\nGracias por jugar juntos a TCG Card Chaos. ¡Esperamos que os hayáis divertido tanto ordenando la tienda como nosotros al crearla!"
+    - "Enquanto alguém recolhia as cartas do chão, outra pessoa da equipe procurava espaços vazios nas prateleiras. Às vezes, a carta que faltava já estava na mão de um colega. Outras vezes, vocês deram mais uma volta pelos andares para achar a última. Olhem só como a loja ficou. Cada carta no seu lugar, cada prateleira completa. Vocês fizeram isso juntos!\n\nAgradecemos por jogarem TCG Card Chaos juntos. Esperamos que vocês tenham se divertido tanto arrumando a loja quanto nós nos divertimos criando cada cantinho dela!"
+    - "有人弯腰捡起地上的卡牌，有人寻找架子上的空位。有时，苦苦寻找的那张牌就在队友手里。有时，为了找到最后缺的那张，大家又把每层楼都跑了一遍。现在，好好看看你们的店吧。每张牌都已归位，每个架子都已摆满。这是你们一起做到的！\n\n感谢你们一起游玩 TCG Card Chaos。希望你们整理这间店铺时，也和我们打造它时一样开心！"
+    - "有人彎腰撿起地上的卡牌，有人尋找架上的空位。有時，找了好久的那張牌就在隊友手裡。有時，為了找到最後缺的那張，大家又把每層樓都跑了一遍。現在，好好看看你們的店吧。每張牌都回到了自己的位置，每個架子都已擺滿。這是你們一起做到的！\n\n謝謝你們一起遊玩 TCG Card Chaos。希望你們整理這間店時，也和我們打造它時一樣開心！"
+    - "誰かが床のカードを拾い、その間に別の誰かが棚の空きを探す。探していたカードを仲間がちょうど持っていたり、最後の1枚を求めてもう一度すべての階を回ったり。さあ、みんなのお店を見渡してみてください。どのカードもきちんと並び、棚はどこもいっぱいです。みんなでやり遂げました！\n\nTCG Card Chaosを一緒に遊んでくれてありがとうございます。このお店を作った私たちと同じくらい、みなさんにも片付けを楽しんでもらえていたらうれしいです！"
+    - "누군가 바닥의 카드를 줍는 동안 다른 누군가는 진열대의 빈자리를 찾았죠. 한참 찾던 카드가 마침 팀원의 손에 있던 적도, 마지막 한 장을 찾으러 모든 층을 다시 돌아본 적도 있었을 거예요. 이제 여러분의 가게를 둘러보세요. 카드는 모두 제자리에 있고 진열대도 빠짐없이 채워졌어요. 여러분이 함께 해낸 일이에요!\n\nTCG Card Chaos를 함께 플레이해 주셔서 감사합니다. 저희가 이 가게를 만들며 즐거웠던 만큼 여러분도 가게를 정리하며 즐거우셨기를 바라요!"
+    - "Пока одни подбирали карты с пола, другие искали свободные места на полках. Иногда нужная карта уже была в руке у товарища. А иногда ради последней приходилось ещё раз обойти все этажи. Теперь оглянитесь вокруг. Каждая карта на своём месте, все полки заполнены. Вы справились вместе!\n\nСпасибо, что сыграли в TCG Card Chaos вместе. Надеемся, наводить порядок в этом магазине вам было так же весело, как нам было его создавать!"
   - key: load.manual_saves
     values:
     - "Manual Saves"

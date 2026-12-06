@@ -25,6 +25,7 @@ public sealed class SkillPanelView : MonoBehaviour
     [SerializeField] Sprite[] minorSkillIcons = new Sprite[MinorSkillProgress.Count];
     public Sprite GetMinorSkillIcon(int index) => index >= 0 && index < minorSkillIcons.Length
         ? minorSkillIcons[index] : null;
+    internal Sprite GetMainSkillIcon(int index) => _icons[index].sprite;
     int _selectedMinor = -1;
     Button _upgrade;
     Image _selectedIcon;

@@ -43,6 +43,10 @@ public class SettingsPanelView : MonoBehaviour
     Slider _masterSlider;
     Slider _musicSlider;
     Slider _sfxSlider;
+    Slider _voiceSlider;
+    TMP_Text _voiceValue;
+    VerticalLayoutGroup _voiceRowLayout;
+    float _normalRowSpacing;
     TMP_Text _fovValue;
     TMP_Text _sensitivityValue;
     TMP_Text _masterValue;
@@ -75,6 +79,8 @@ public class SettingsPanelView : MonoBehaviour
     void OnDisable()
     {
         Localization.LanguageChanged -= OnLanguageChanged;
+        if (VoiceRowVisible)
+            CoopVoiceVolume.EndPreview();
     }
 
     void OnLanguageChanged()
@@ -90,6 +96,8 @@ public class SettingsPanelView : MonoBehaviour
             Localization.Get(LocalizationKeys.SettingsQualityHigh)
         });
         _frameRateDropdown?.RefreshLabels(FrameRateLabels());
+        if (VoiceRowVisible)
+            RefreshVoiceValue();
     }
 
     public static SettingsPanelView Ensure(Transform parent)
@@ -150,7 +158,9 @@ public class SettingsPanelView : MonoBehaviour
             CloseDropdowns(null);
     }
 
-    public void Show()
+    public void Show() => Show(false);
+
+    public void Show(bool showCoopVoice)
     {
         if (transform.Find("Panel") == null)
             Build();
@@ -160,6 +170,7 @@ public class SettingsPanelView : MonoBehaviour
         _saved = GameSettings.Current;
         _draft = _saved;
         _languageAtOpen = _saved.language;
+        SetVoiceRowVisible(showCoopVoice);
         RefreshControls();
         CloseDropdowns(null);
 
@@ -194,9 +205,61 @@ public class SettingsPanelView : MonoBehaviour
     void SaveAndHide()
     {
         ReadDraftFromControls();
+        if (VoiceRowVisible)
+            CoopVoiceVolume.SetPercent(Mathf.RoundToInt(_voiceSlider.value));
         GameSettings.Save(_draft);
         Hide();
     }
+
+    bool VoiceRowVisible => _voiceSlider != null && _voiceSlider.transform.parent.gameObject.activeSelf;
+
+    void SetVoiceRowVisible(bool visible)
+    {
+        if (VoiceRowVisible)
+            CoopVoiceVolume.EndPreview();
+        if (_voiceSlider == null && visible && _sfxSlider != null)
+        {
+            var template = _sfxSlider.transform.parent;
+            var row = Instantiate(template, template.parent, false);
+            row.name = "Row_Voice";
+            var label = row.Find("Label").GetComponent<LocalizedText>();
+            label.SetKey(LocalizationKeys.SettingsVoiceVolume);
+            label.enabled = true;
+            var text = label.GetComponent<TMP_Text>();
+            text.fontSizeMax = text.fontSize;
+            text.fontSizeMin = 18;
+            text.enableAutoSizing = true;
+            text.textWrappingMode = TextWrappingModes.NoWrap;
+
+            var valueBox = (RectTransform)row.Find("ValueBox");
+            valueBox.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, 88f);
+            valueBox.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 48f);
+            _voiceValue = valueBox.Find("Value").GetComponent<TMP_Text>();
+            _voiceSlider = row.Find("Slider").GetComponent<Slider>();
+            _voiceSlider.onValueChanged.RemoveAllListeners();
+            _voiceSlider.maxValue = CoopVoiceVolume.MaxPercent;
+            _voiceSlider.onValueChanged.AddListener(value =>
+            {
+                CoopVoiceVolume.Preview(Mathf.RoundToInt(value));
+                RefreshVoiceValue();
+            });
+            _voiceRowLayout = template.parent.GetComponent<VerticalLayoutGroup>();
+            _normalRowSpacing = _voiceRowLayout.spacing;
+        }
+        if (_voiceSlider == null)
+            return;
+
+        _voiceSlider.transform.parent.gameObject.SetActive(visible);
+        _voiceRowLayout.spacing = visible ? Mathf.Min(4f, _normalRowSpacing) : _normalRowSpacing;
+        if (visible)
+        {
+            _voiceSlider.SetValueWithoutNotify(CoopVoiceVolume.Percent);
+            RefreshVoiceValue();
+        }
+    }
+
+    void RefreshVoiceValue() =>
+        _voiceValue.text = Localization.Format(LocalizationKeys.SettingsPercent, Mathf.RoundToInt(_voiceSlider.value));
 
     void Build()
     {

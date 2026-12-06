@@ -78,6 +78,18 @@ public sealed class GameCompleteView : MonoBehaviour
         GamePause.SetPaused(true);
         Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
         transform.SetAsLastSibling();
+        if (CoopSession.InShop)
+        {
+            var title = (RectTransform)_body.Find("Title");
+            var message = (RectTransform)_body.Find("Message");
+            _body.sizeDelta = new Vector2(1020, 540);
+            title.anchoredPosition = new Vector2(0, 193);
+            message.sizeDelta = new Vector2(920, 320);
+            message.anchoredPosition = new Vector2(0, -21);
+            ((RectTransform)_body.Find("Continue")).anchoredPosition = new Vector2(0, -270);
+            title.GetComponent<LocalizedText>().SetKey(LocalizationKeys.CoopCompleteTitle);
+            message.GetComponent<LocalizedText>().SetKey(LocalizationKeys.CoopCompleteMessage);
+        }
         _panel.SetActive(true);
         LocalizedText.ApplyAll(_panel);
         UiEventSystem.Ensure();

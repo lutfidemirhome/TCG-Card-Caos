@@ -72,7 +72,8 @@ public sealed class CoopRemoteMotion
 public sealed class CoopAvatarView : MonoBehaviour
 {
     public const float ModelScale = 1.2f;
-    const float MinNameCapPixels = 14f;
+    const float TargetNameCapPixels = 14f;
+    const float NameDistanceCompensation = .70f;
     const float NameGapPixels = 3f;
     static readonly List<CoopAvatarView> namedPlayers = new List<CoopAvatarView>(CoopSession.Capacity - 1);
     static Camera observer;
@@ -325,7 +326,9 @@ public sealed class CoopAvatarView : MonoBehaviour
 
         float unitsPerPixel = 2f * (observer.orthographic ? 1f : pixel.z) /
             (Mathf.Abs(observer.projectionMatrix.m11) * Mathf.Max(1, observer.pixelHeight));
-        float scale = Mathf.Max(1f, MinNameCapPixels * unitsPerPixel / nameCapHeight);
+        // Help at conversational distance, then let the name shrink with its owner.
+        float readableScale = Mathf.Max(1f, TargetNameCapPixels * unitsPerPixel / nameCapHeight);
+        float scale = 1f + (readableScale - 1f) * NameDistanceCompensation;
         float headClearance = .5f * nameCapHeight * (scale - 1f);
         float pixelsPerGlyphUnit = scale / unitsPerPixel;
         Vector3 min = nameGlyphs.min * pixelsPerGlyphUnit;

@@ -41,7 +41,7 @@ public sealed class CoopAvatarTests
                 return camera.WorldToScreenPoint(tag.transform.TransformPoint(h.topLeft)).y -
                     camera.WorldToScreenPoint(tag.transform.TransformPoint(h.bottomLeft)).y;
             }
-            camera.transform.position = head.position + Vector3.up * .29f - Vector3.forward * 1.5f;
+            camera.transform.position = head.position + Vector3.up * .29f - Vector3.forward * 1f;
             yield return null;
             yield return null;
             Assert.That(tag.enabled && !tag.isOverlay, Is.True);
@@ -55,7 +55,7 @@ public sealed class CoopAvatarTests
                 yield return null;
                 yield return null;
                 Assert.That(tag.enabled, Is.True);
-                Assert.That(GlyphHeight(), Is.GreaterThanOrEqualTo(13.5f));
+                Assert.That(GlyphHeight(), Is.GreaterThanOrEqualTo(13.5f * .7f));
                 Assert.That(tag.transform.position.x, Is.EqualTo(head.position.x).Within(.025f));
                 Assert.That(tag.transform.position.z, Is.EqualTo(head.position.z).Within(.025f));
                 Assert.That(tag.transform.position.y, Is.GreaterThan(head.position.y + .28f));

@@ -24,8 +24,9 @@ public sealed class CoopVoiceBuffer
 {
     public const int Rate = 24000;
     readonly float[] samples = new float[Rate / 4];
-    const int PrebufferSamples = Rate / 25;
-    int read, count, waited;
+    const int PrebufferSamples = Rate / 10;
+    int read, count;
+    double phase, waited;
     bool started;
     public void Write(byte[] pcm, int bytes)
     {
@@ -39,23 +40,35 @@ public sealed class CoopVoiceBuffer
         }
     }
 
-    public void Read(float[] output)
+    public void Read(float[] output, int channels = 1, int outputRate = Rate)
     {
+        double step = (double)Rate / outputRate;
         lock (samples)
         {
             if (!started && count > 0)
             {
                 // A short last syllable may never be followed by another packet.
                 started = count >= PrebufferSamples || waited >= PrebufferSamples;
-                if (!started) waited += Math.Min(output.Length, PrebufferSamples);
+                if (!started) waited += output.Length / channels * step;
             }
-            int available = started ? Math.Min(count, output.Length) : 0;
-            for (int i = 0; i < available; i++) { output[i] = samples[read]; read = (read + 1) % samples.Length; }
-            count -= available;
-            if (available < output.Length)
+            int i = 0;
+            while (started && count > 0 && i < output.Length)
             {
-                Array.Clear(output, available, output.Length - available);
-                if (started) { started = false; waited = 0; }
+                float sample = samples[read];
+                if (count > 1 && phase > 0)
+                    sample += (samples[(read + 1) % samples.Length] - sample) * (float)phase;
+                for (int c = 0; c < channels; c++)
+                    output[i++] = c < 2 ? sample : 0f;
+                phase += step;
+                int consumed = Math.Min(count, (int)phase);
+                read = (read + consumed) % samples.Length;
+                count -= consumed;
+                phase -= (int)phase;
+            }
+            if (i < output.Length)
+            {
+                Array.Clear(output, i, output.Length - i);
+                if (started) { started = false; waited = phase = 0; }
             }
         }
     }

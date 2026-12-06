@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 // push-to-talk, routing, speaker lifetimes, decoding calls and Unity PCM read callbacks.
 static class Devices
 {
-    public static ulong Local, IncomingSpeaker;
+    public static ulong Local;
     public static int Starts, Stops, AllocatedMessages;
     public static bool Held, Focus = true;
     public static byte[] Frame;
@@ -23,30 +23,60 @@ static class GameAudioSettings { public static bool SilentQa { get; set; } }
 static class GamePause { public static bool IsPaused { get; set; } }
 namespace UnityEngine
 {
-    class Object
+    enum RuntimeInitializeLoadType { SubsystemRegistration }
+    sealed class RuntimeInitializeOnLoadMethodAttribute : Attribute
+    {
+        public RuntimeInitializeOnLoadMethodAttribute(RuntimeInitializeLoadType type) { }
+    }
+    static class Mathf { public static int Clamp(int value, int min, int max) => Math.Clamp(value, min, max); }
+    static class PlayerPrefs
+    {
+        static readonly Dictionary<string, int> Ints = new();
+        public static int GetInt(string key, int fallback)
+        {
+            return Ints.GetValueOrDefault(key, fallback);
+        }
+        public static void SetInt(string key, int value) => Ints[key] = value;
+        public static void Save() { }
+    }
+    public class Object
     {
         public static implicit operator bool(Object value) => value != null;
         public static void Destroy(Object value) { }
     }
+    public class MonoBehaviour : Object { }
+    static class AudioSettings
+    {
+        public static int outputSampleRate => 24000;
+        public static event Action<bool> OnAudioConfigurationChanged { add { } remove { } }
+    }
     sealed class GameObject : Object
     {
         public bool active = true;
-        public GameObject(string name) { }
+        public readonly ulong speaker;
+        public Action<float[], int> Mix;
+        Action disable;
+        public GameObject(string name) { speaker = ulong.Parse(name.Split(' ')[^1]); }
         public T AddComponent<T>() where T : new()
         {
             T component = new T();
             if (component is AudioSource source) source.owner = this;
+            if (component is CoopVoiceMixer mixer)
+            {
+                Mix = (Action<float[], int>)Delegate.CreateDelegate(typeof(Action<float[], int>), mixer, "OnAudioFilterRead");
+                ((Action)Delegate.CreateDelegate(typeof(Action), mixer, "OnEnable"))();
+                disable = (Action)Delegate.CreateDelegate(typeof(Action), mixer, "OnDisable");
+            }
             return component;
         }
-        public void SetActive(bool enabled) => active = enabled;
+        public void SetActive(bool enabled) { active = enabled; if (!enabled) disable?.Invoke(); }
     }
     sealed class AudioClip : Object
     {
-        public Action<float[]> Read;
-        public static AudioClip Create(string name, int length, int channels, int hz, bool stream, Action<float[]> read)
+        public static AudioClip Create(string name, int length, int channels, int hz, bool stream)
         {
-            if (hz != 24000 || channels != 1 || !stream) throw new Exception("unexpected playback format");
-            return new AudioClip { Read = read };
+            if (stream || channels != 1) throw new Exception("expected silent mixer clock");
+            return new AudioClip();
         }
     }
     sealed class AudioSource
@@ -54,8 +84,9 @@ namespace UnityEngine
         public GameObject owner;
         public AudioClip clip;
         public bool playOnAwake, loop, ignoreListenerPause;
+        public int priority;
         public float spatialBlend;
-        public void Play() => Devices.Sinks[(Devices.Local, Devices.IncomingSpeaker)] = this;
+        public void Play() => Devices.Sinks[(Devices.Local, owner.speaker)] = this;
     }
     static class Time { public static float unscaledTime { get; set; } }
     static class Application { public static bool isFocused => Devices.Focus; }
@@ -102,7 +133,6 @@ namespace Steamworks
         public static SteamNetworkingMessage_t FromIntPtr(IntPtr handle)
         {
             var packet = (SteamNetworkingMessage_t)GCHandle.FromIntPtr(handle).Target;
-            Devices.IncomingSpeaker = (ulong)Marshal.ReadInt64(packet.m_pData, 8);
             return packet;
         }
         public static void Release(IntPtr handle)

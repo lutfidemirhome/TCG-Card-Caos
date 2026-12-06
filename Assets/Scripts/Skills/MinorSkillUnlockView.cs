@@ -18,7 +18,9 @@ public sealed class MinorSkillUnlockView : MonoBehaviour
     static int _closedFrame = -1;
     public static bool ConsumesInput => (Instance != null && Instance.IsOpen) || _closedFrame == Time.frameCount;
     public bool IsOpen => _panel != null && _panel.activeSelf;
-    readonly Queue<int> _pending = new Queue<int>(MinorSkillProgress.Count);
+    enum NoticeKind { Introduction, Minor, Main }
+    readonly Queue<(NoticeKind kind, int skill, string teammate)> _pending = new();
+    (NoticeKind kind, int skill, string teammate) _current;
     GameObject _panel;
     RectTransform _body, _root;
     RectTransform _closeRect;
@@ -29,7 +31,7 @@ public sealed class MinorSkillUnlockView : MonoBehaviour
     [SerializeField] Sprite[] minorSkillIcons = new Sprite[MinorSkillProgress.Count];
     public Sprite GetMinorSkillIcon(int index) => index >= 0 && index < minorSkillIcons.Length
         ? minorSkillIcons[index] : null;
-    int _skill = -1, _openedFrame = -1;
+    int _openedFrame = -1;
     bool _pausedByUs, _previousVisible;
     CursorLockMode _previousLock;
 
@@ -52,6 +54,8 @@ public sealed class MinorSkillUnlockView : MonoBehaviour
         _panel = transform.Find("Panel").gameObject;
         _body = (RectTransform)transform.Find("Panel/Body");
         _title = transform.Find("Panel/Body/Title").GetComponent<TMP_Text>();
+        _title.richText = false;
+        _title.parseCtrlCharacters = false;
         _message = transform.Find("Panel/Body/Message").GetComponent<TMP_Text>();
         _icon = transform.Find("Panel/Body/Icon").GetComponent<Image>();
         _iconBackground = transform.Find("Panel/Body/IconBackground")?.gameObject;
@@ -84,14 +88,24 @@ public sealed class MinorSkillUnlockView : MonoBehaviour
     public bool ShowChestIntroduction()
     {
         if (IsOpen || _pending.Count != 0) return false;
-        _pending.Enqueue(-2);
+        _pending.Enqueue((NoticeKind.Introduction, 0, null));
         return true;
     }
 
     void QueueUnlock(int skill)
     {
-        if (skill < 0 || skill >= MinorSkillProgress.Count || _pending.Contains(skill)) return;
-        _pending.Enqueue(skill);
+        if (MinorSkillProgress.IsValidIndex(skill)) _pending.Enqueue((NoticeKind.Minor, skill, null));
+    }
+
+    internal void QueueTeamUnlock(int skill, bool minor, ulong actor)
+    {
+        // Capture the name now so a player can leave while someone else has a menu open.
+        string name = string.Empty;
+        var roster = CoopSession.ShopRoster;
+        if (roster != null)
+            for (int i = 0; i < roster.Players.Count && i < roster.Members.Count; i++)
+                if (roster.Players[i] == actor) { name = CoopSession.SingleLineName(roster.Members[i]); break; }
+        _pending.Enqueue((minor ? NoticeKind.Minor : NoticeKind.Main, skill, name));
     }
 
     void Update()
@@ -114,7 +128,7 @@ public sealed class MinorSkillUnlockView : MonoBehaviour
             || SkillPanelView.ConsumesPauseInput) return;
         var hand = PlayerCardHand.Instance;
         if (hand != null && (hand.IsHandInputLocked || hand.IsAwaitingRevealCollect)) return;
-        _skill = _pending.Dequeue();
+        _current = _pending.Dequeue();
         _previousLock = Cursor.lockState;
         _previousVisible = Cursor.visible;
         _pausedByUs = true;
@@ -146,24 +160,24 @@ public sealed class MinorSkillUnlockView : MonoBehaviour
                 Cursor.visible = _previousVisible;
             }
         }
-        int dismissedSkill = _skill;
-        _skill = -1;
-        if (MinorSkillProgress.IsValidIndex(dismissedSkill)) Dismissed?.Invoke(dismissedSkill);
+        if (_current.kind == NoticeKind.Minor && _current.teammate == null) Dismissed?.Invoke(_current.skill);
+        _current = default;
     }
 
     void Refresh()
     {
-        if (_title == null || _skill == -1) return;
-        bool introduction = _skill == -2;
+        if (_title == null || !IsOpen) return;
+        bool introduction = _current.kind == NoticeKind.Introduction;
+        bool minor = _current.kind == NoticeKind.Minor;
+        bool teamUnlock = _current.teammate != null;
         _icon.gameObject.SetActive(!introduction);
         if (_iconBackground != null) _iconBackground.SetActive(!introduction);
-        string description = introduction ? null : DescriptionKey(_skill);
-        bool coopJump = description == CoopJumpDescription;
-        _closeRect.anchoredPosition = _closePosition + (coopJump ? Vector2.down * 38f : Vector2.zero);
-        _message.rectTransform.anchoredPosition = coopJump ? new Vector2(44, -267) : new Vector2(76f, introduction ? -148f : -280f);
-        _message.rectTransform.sizeDelta = coopJump ? new Vector2(712, 151) : new Vector2(648f, introduction ? 220f : 100f);
+        bool longMessage = !introduction && (teamUnlock || CoopSession.InShop);
+        _closeRect.anchoredPosition = _closePosition + (longMessage ? Vector2.down * 38f : Vector2.zero);
+        _message.rectTransform.anchoredPosition = longMessage ? new Vector2(44, -267) : new Vector2(76f, introduction ? -148f : -280f);
+        _message.rectTransform.sizeDelta = longMessage ? new Vector2(712, 151) : new Vector2(648f, introduction ? 220f : 100f);
         _message.enableAutoSizing = true;
-        _message.fontSizeMin = 20f; _message.fontSizeMax = 28f;
+        _message.fontSizeMin = longMessage ? 17f : 20f; _message.fontSizeMax = 28f;
         if (introduction)
         {
             _title.text = Localization.Get("minor.chest.intro.title");
@@ -171,11 +185,22 @@ public sealed class MinorSkillUnlockView : MonoBehaviour
             _closeLabel.text = Localization.Get("minor.chest.intro.ok");
             return;
         }
-        _title.text = Localization.Get("minor.unlock.title");
-        string key = "minor.skill" + (_skill + 1);
-        _icon.sprite = GetMinorSkillIcon(_skill);
-        _message.text = Localization.Format("minor.unlock.message", Localization.Get(key + ".name"))
-            + "\n" + Localization.Get(description);
+        string key = minor ? "minor.skill" + (_current.skill + 1) : "skills." + SkillCatalog.Keys[_current.skill];
+        string skillName = Localization.Get(key + ".name");
+        string description = Localization.Get(minor ? DescriptionKey(_current.skill) : key + ".description");
+        _icon.sprite = minor ? GetMinorSkillIcon(_current.skill) : SkillPanelView.Instance.GetMainSkillIcon(_current.skill);
+        if (teamUnlock)
+        {
+            bool named = !string.IsNullOrWhiteSpace(_current.teammate);
+            _title.text = named ? Localization.Format("coop.skill_unlocked_by", _current.teammate, skillName)
+                                : Localization.Get("minor.unlock.title");
+            _message.text = named ? description : skillName + "\n" + description;
+        }
+        else
+        {
+            _title.text = Localization.Get("minor.unlock.title");
+            _message.text = Localization.Format("minor.unlock.message", skillName) + "\n" + description;
+        }
         _closeLabel.text = Localization.Get("minor.unlock.close");
     }
 

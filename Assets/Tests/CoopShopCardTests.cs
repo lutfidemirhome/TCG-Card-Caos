@@ -1052,7 +1052,7 @@ public class CoopShopCardTests
             var syllable = new byte[240];
             for (int i = 1; i < syllable.Length; i += 2) syllable[i] = level;
             buffer.Write(syllable, syllable.Length);
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < 10; i++)
             {
                 buffer.Read(output);
                 Assert.That(output.All(sample => sample == 0f), Is.True);
@@ -1069,14 +1069,14 @@ public class CoopShopCardTests
     public void VoiceBuffersJitterAndProducesSilenceAfterTheSpeakerStops()
     {
         var audio = new CoopVoiceBuffer();
-        var pcm = new byte[2400];
+        var pcm = new byte[4800];
         for (int i = 1; i < pcm.Length; i += 2) pcm[i] = 64;
         var output = new float[120];
         audio.Write(pcm, 240);
         audio.Read(output);
         Assert.That(output.All(s => s == 0f), Is.True);
-        audio.Write(pcm, 2160);
-        for (int chunk = 0; chunk < 10; chunk++)
+        audio.Write(pcm, pcm.Length - 240);
+        for (int chunk = 0; chunk < 20; chunk++)
         {
             audio.Read(output);
             Assert.That(output.All(s => s == .5f), Is.True);
