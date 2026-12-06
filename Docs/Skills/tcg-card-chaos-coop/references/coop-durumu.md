@@ -24,6 +24,8 @@
 
 - Karakter ve Özelleştir aynı mavi albümün iki sayfasını kullanır. Üst plakada ekran adı ve altında oyuncu adı yer alır. Sol sayfada altın köşeli çerçevede tam boy karakter gösterilir. Sağ sayfada mavi oklar arasındaki altın kenarlı plaka karakter numarasını taşır. Tişört simgeli yeşil Özelleştir düğmesi aynı sayfada gardırobu açar. Etkin kategori yeşil görünür. Alt şeritte turuncu Geri ve yeşil Kaydet düğmeleri bulunur. Albüm ve karakter numarası plakasının PNG dosyalarında dış kontur lacivert ve kenar yumuşatmalıdır.
 
+- **6 Aralık 2026, yerel prova kapalı.** Normal Editor açılışında oda sağlayıcısı kurulmadı. Çok Oyunculu ekranında Steam bağlantısı isteyen mesaj doğrulandı. MenuScene Edit modunda, ses kapalı ve Console 0 hata, 0 uyarı. Gerçek Steam bağlantısı Windows oyuncusunda çalışır.
+
 - **Oyuncu menüsü.** Normal Editor ve Steam sürümü aynı gerçek oda ekranını kullanır. Test botları ve çevrimdışı sahte oda oyuncu menüsünden kaldırıldı. İki bilgisayarın testinde iki ayrı Steam hesabı ve aynı Windows paketi kullanılır.
 
 - **Co-op mağazasına giriş ve otomatik kayıt.** Yeni odanın ev sahibi, yerdeki kartlar kaydedilirken dört katın yürüyüş yüzeyini arka planda hazırlatır. Botlar ve köpek yükleme ekranı kapandığında hazır yüzeyi kullanabilir. Kayıttan devam edildiğinde yürüyüş yüzeyinin hazırlanması yükleme ekranı kapandıktan sonra başlar. Sonradan katılan misafire, canlı kart işlemleri devam ederken, eski yerleşimler süre bütçesiyle gönderilir. Misafirin alındı onayı ve gönderim reddedildiğinde tekrar deneme korunur. Otomatik kayıtta ev sahibi kartların anlık konumunu oyun sırasında alır. Yerleştirme sırasını düzenleme, kart kimliklerini yazıya çevirme ve dosyaya yazma arka planda yapılır.
