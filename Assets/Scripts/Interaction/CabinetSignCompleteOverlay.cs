@@ -54,6 +54,9 @@ public static class CabinetSignCompleteOverlay
     static Texture2D TextureForSlotsPerRow(int slotsPerRow)
     {
         EnsureTextures();
+        // The narrower legacy masks contain opaque green side panels. In co-op,
+        // keep all category art visible and fit the thin rim to the sign mesh.
+        if (CoopSession.InShop) return _tex100;
         if (slotsPerRow <= 3)
             return _tex30;
         if (slotsPerRow <= 5)

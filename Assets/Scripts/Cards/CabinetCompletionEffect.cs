@@ -106,6 +106,9 @@ public sealed class CabinetCompletionEffect : MonoBehaviour
         foreach (MeshRenderer source in _sources)
         {
             if (!source.enabled || source.forceRenderingOff) continue;
+            // Keep the authored sign face and its alpha frame visible during the gold flash.
+            if (CoopSession.InShop && (source.name == CabinetSignCompleteOverlay.SignObjectName ||
+                source.name == "CategorySignBack" || source.GetComponentInParent<CabinetSignCompleteView>())) continue;
             if (source.GetComponentInParent<SkillMarker>()
                 || source.name.IndexOf("Outline", System.StringComparison.OrdinalIgnoreCase) >= 0)
             {

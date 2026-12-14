@@ -916,12 +916,12 @@ public class PsaCabinetSlot : MonoBehaviour, IInteractable
 
     bool IsHolderFlashActive => IsPlacementFlashActive;
 
-    void BeginPlacementFlight(WorldCard card)
+    void BeginPlacementFlight(WorldCard card, bool playSound = true)
     {
         if (card == null)
             return;
 
-        GameSoundEffects.Play(GameSoundEffects.Id.CardThrow);
+        if (playSound) GameSoundEffects.Play(GameSoundEffects.Id.CardThrow);
 
         if (Application.isPlaying)
             enabled = true;
@@ -959,7 +959,7 @@ public class PsaCabinetSlot : MonoBehaviour, IInteractable
                     }
                     else card.NotifyShelfPlacement(false);
                 }
-                GameSoundEffects.Play(GameSoundEffects.Id.CardShelfPlace);
+                if (playSound) GameSoundEffects.Play(GameSoundEffects.Id.CardShelfPlace);
                 GameSaveSignals.MarkDirty();
                 if (cabinet != null)
                 {
@@ -971,10 +971,10 @@ public class PsaCabinetSlot : MonoBehaviour, IInteractable
         GameSaveDirtyTracker.MarkDirty();
     }
 
-    internal void PlaceCoopCard(WorldCard card)
+    internal void PlaceCoopCard(WorldCard card, bool playSound)
     {
         Occupy(card);
-        BeginPlacementFlight(card);
+        BeginPlacementFlight(card, playSound);
     }
 
     internal void RemoveCoopCard(WorldCard card)

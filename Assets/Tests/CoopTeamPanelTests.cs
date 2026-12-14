@@ -33,19 +33,18 @@ public class CoopTeamPanelTests
         public bool IsPrivate => false;
         public bool IsLocked => false;
         public bool NeedsPassword => false;
-        public bool CanResume => false;
+        public System.DateTime? SavedShopTime => null;
         public bool CanReconnect => false;
         public IReadOnlyList<CoopRoomInfo> PublicRooms => Array.Empty<CoopRoomInfo>();
         public string StatusKey => null;
         public bool Ready(ulong id) => true;
         public void ToggleReady() { }
         public void Search() { }
-        public void Host(bool inviteOnly, string password) { }
+        public void Host(bool inviteOnly, string password, CoopShopStart shop) { }
         public void SubmitPassword(string password) { }
         public void Join(ulong lobby) { }
         public void Invite() { }
         public void StartShop() { }
-        public void ContinueShop() { }
         public void Reconnect() { }
         public void Leave() { }
     }

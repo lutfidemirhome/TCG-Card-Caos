@@ -17,7 +17,7 @@ public sealed class CabinetSignCompleteView : MonoBehaviour
         _material.SetTexture("_BaseMap", texture);
         _material.mainTexture = texture;
 
-        if (signRenderer != null && signRenderer.sharedMaterial != null)
+        if (!CoopSession.InShop && signRenderer != null && signRenderer.sharedMaterial != null)
             CopyUv(signRenderer.sharedMaterial, _material);
 
         var renderer = GetComponent<MeshRenderer>();
@@ -36,6 +36,16 @@ public sealed class CabinetSignCompleteView : MonoBehaviour
     {
         if (_material != null)
             return;
+
+        if (CoopSession.InShop)
+        {
+            var frameShader = Resources.Load<Shader>(CabinetSignCompleteOverlay.ResourceFolder + "CoopSignFrame");
+            if (frameShader)
+            {
+                _material = new Material(frameShader) { name = "Coop Sign Frame" };
+                return;
+            }
+        }
 
         Shader shader = Shader.Find("Universal Render Pipeline/Unlit");
         if (shader == null)

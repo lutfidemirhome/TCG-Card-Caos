@@ -88,6 +88,7 @@ public sealed partial class CoopShopCards
             ObserveGoals((int)m.SkillRun, (m.PhysicalPose & 2) != 0, (int)m.Request, (m.PhysicalPose & 1) != 0);
         if (sharedProgress.HasValue && sharedProgress.Value.Equals(snapshot)) return;
         bool skillsWereReady = SkillsReady;
+        if (!sharedProgress.HasValue) RefreshRestoredSigns();
         sharedProgress = snapshot;
         if (!skillsWereReady && SkillsReady) nextSync = 0f;
         GameProgressCounter.InvalidateCache();

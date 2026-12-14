@@ -35,9 +35,9 @@ internal sealed class SteamCoopCards : IDisposable
 
     public void Tick()
     {
-        card.Tick();
         Receive(Channel);
         if (local != host) Receive(MotionChannel);
+        card.Tick();
     }
 
     void Receive(int channel)
@@ -90,6 +90,7 @@ internal sealed class SteamCoopCards : IDisposable
         Marshal.StructureToPtr(new Packet { Room = room, Message = message }, outgoing, false);
         bool motion = IsMotion(message.Action);
         int flags = motion ? Constants.k_nSteamNetworkingSend_Unreliable : Constants.k_nSteamNetworkingSend_Reliable;
+        if (local != host && !motion) flags |= Constants.k_nSteamNetworkingSend_NoNagle;
         return SteamNetworkingMessages.SendMessageToUser(ref peer, outgoing, (uint)PacketSize,
             flags | Constants.k_nSteamNetworkingSend_AutoRestartBrokenSession, motion ? MotionChannel : Channel) == EResult.k_EResultOK;
     }

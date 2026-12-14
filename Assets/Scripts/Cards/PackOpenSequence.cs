@@ -334,6 +334,7 @@ public static class PackOpenSequence
 
         yield return RevealMexicanWaveRoutine(revealCards, revealScale);
 
+        float exitFadeElapsed = 0f;
         // Hold the reveal screen until the player presses F to collect cards into the hand.
         do
         {
@@ -350,14 +351,28 @@ public static class PackOpenSequence
 
             // Keep the visible row until the whole pack is committed, including on a slow guest.
             CoopShopCards.CollectReveal(revealCards[0]);
-            while (room == CoopShopCards.Active && room.RevealBatchPending(products)) yield return null;
+            // A guest's dismissal can fade immediately while ownership of all five
+            // cards still waits for the host. A rejected request restores the reveal.
+            while (room == CoopShopCards.Active && room.RevealBatchPending(products))
+            {
+                exitFadeElapsed += Time.deltaTime;
+                if (backdrop) backdrop.SetFadeProgress(exitFadeElapsed / RevealBackdropFadeOutDuration, 0f, RevealBackdropAlpha);
+                yield return null;
+            }
             if (room != CoopShopCards.Active) yield break;
             if (room.RevealBatchConfirmed(products)) break;
             if (!room.OwnsOpening(products[0])) yield break;
+            if (backdrop && exitFadeElapsed > 0f) yield return backdrop.FadeTo(RevealBackdropAlpha, RevealBackdropFadeInDuration);
+            exitFadeElapsed = 0f;
         } while (true);
         if (backdrop != null)
         {
-            yield return backdrop.FadeTo(0f, RevealBackdropFadeOutDuration);
+            while (exitFadeElapsed < RevealBackdropFadeOutDuration)
+            {
+                exitFadeElapsed += Time.deltaTime;
+                backdrop.SetFadeProgress(exitFadeElapsed / RevealBackdropFadeOutDuration, 0f, RevealBackdropAlpha);
+                yield return null;
+            }
             Object.Destroy(backdrop.gameObject);
         }
 

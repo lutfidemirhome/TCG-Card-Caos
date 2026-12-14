@@ -832,21 +832,21 @@ public class CardShelf : MonoBehaviour, IInteractable
         return closest != null && !closest.IsEmpty;
     }
 
-    internal void PlaceCoopCard(WorldCard card, CardShelfSlot slot)
+    internal void PlaceCoopCard(WorldCard card, CardShelfSlot slot, bool playSound)
     {
         bool isCorrect = IsCorrectPlacement(card, slot);
         slot.Occupy(card);
-        BeginShelfFlight(card, slot, isCorrect);
+        BeginShelfFlight(card, slot, isCorrect, playSound);
     }
 
     internal void CancelCoopFlight(WorldCard card) => RemoveShelfFlight(card);
 
-    void BeginShelfFlight(WorldCard card, CardShelfSlot slot, bool isCorrect)
+    void BeginShelfFlight(WorldCard card, CardShelfSlot slot, bool isCorrect, bool playSound = true)
     {
         if (card == null || slot == null)
             return;
 
-        GameSoundEffects.Play(GameSoundEffects.Id.CardThrow);
+        if (playSound) GameSoundEffects.Play(GameSoundEffects.Id.CardThrow);
 
         _shelfFlights.Add(new ShelfFlightEntry
         {
@@ -875,7 +875,7 @@ public class CardShelf : MonoBehaviour, IInteractable
                 }
                 else
                     card.NotifyShelfPlacement(false);
-                GameSoundEffects.Play(GameSoundEffects.Id.CardShelfPlace);
+                if (playSound) GameSoundEffects.Play(GameSoundEffects.Id.CardShelfPlace);
                 GameSaveSignals.MarkDirty();
                 SkillProgress.NotifyShelfChanged(this);
                 if (IsComplete())

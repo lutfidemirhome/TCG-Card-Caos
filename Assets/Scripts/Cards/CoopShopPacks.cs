@@ -120,7 +120,7 @@ public sealed partial class CoopShopCards
         RemovePackAnchor(m.Card);
         if (previous != 0 && previous != local) ArrangeRemoteHand(previous);
         if (local == host && pack.IsPhysicsSimulating) movingPacks[m.Card] = pack;
-        if (!restoring && m.Action == CoopCardAction.Flight && old.Action == CoopCardAction.Held)
+        if (m.Actor == local && !restoring && m.Action == CoopCardAction.Flight && old.Action == CoopCardAction.Held)
             GameSoundEffects.Play(GameSoundEffects.Id.CardThrow);
         return true;
     }

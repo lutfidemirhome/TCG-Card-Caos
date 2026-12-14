@@ -120,28 +120,67 @@ public partial class CoopShopQaPlayer
         foreach (CardSkill ability in new[] { CardSkill.ShelfGuide, CardSkill.Insight, CardSkill.Autoshelving, CardSkill.Sort, CardSkill.Assemble })
         {
             int skill = (int)ability;
-            int actor = ability == CardSkill.Sort ? 1 : ability == CardSkill.Assemble ? 2 : 4;
-            BeginPhase("one use for all: " + ability, 25);
+            int actor = ability == CardSkill.Sort ? 1 : ability == CardSkill.Assemble ? 2 : 3;
+            BeginPhase("personal use: " + ability, 25);
             if (ability == CardSkill.Sort)
             {
                 if (peer == 1) GiveSkillCards(4, fourthHand);
                 while (!HandSettled(2)) yield return null;
                 yield return WaitForPeers("four-sortable-hands");
             }
+            if (peer == actor && ability == CardSkill.Assemble) StartMeasuringAction("guest Assemble");
             if (peer == actor) Check(controller.Activate(skill), "hotbar use of " + ability);
-            while (SkillProgress.Cooldown(skill) <= 0) yield return null;
-            Check(!controller.Activate(skill), "shared cooldown prevents a second use");
+            if (peer == actor)
+                while (SkillProgress.Cooldown(skill) <= 0) yield return null;
+            yield return WaitForPeers("actor-used-" + ability);
+            if (peer != actor)
+            {
+                Check(SkillProgress.CanUse(skill) && !CardSkillController.EffectActive(ability), "teammate kept own timer and effect");
+                if (ability == CardSkill.Assemble) Check(HandSettled(2), "teammate hand unchanged");
+                yield return WaitForPeers("used-" + ability);
+                continue;
+            }
+            Check(!controller.Activate(skill), "personal cooldown prevents a second use");
             if (ability == CardSkill.Sort)
             {
                 localHand.CopyHeldCards(hand);
                 Check(hand.Count == 2 && hand[0].ShelfSlotNumber < hand[1].ShelfSlotNumber, "both cards sorted in this hand");
             }
             else if (ability == CardSkill.Assemble)
+            {
                 while (!HandSettled(3)) yield return null;
+                FinishMeasuringAction();
+            }
             else Check(CardSkillController.EffectActive(ability), "timed effect active for this player");
             Record(ability + " applied on peer " + peer + " from peer " + actor);
             yield return WaitForPeers("used-" + ability);
         }
+
+        BeginPhase("guest auto placement with the host skill idle", 30);
+        if (peer == 2)
+        {
+            var selected = localHand.SelectedHeldCard;
+            Check(selected && selected.IsHeld, "guest has an eligible card after Assemble");
+            Check(controller.Activate((int)CardSkill.Autoshelving), "another guest can activate Autoshelving");
+            while (!CardSkillController.EffectActive(CardSkill.Autoshelving)) yield return null;
+            WriteMarker("guest-auto-card", PersistentId.Resolve(selected));
+        }
+        while (!Exists("guest-auto-card")) yield return null;
+        var cardId = System.Guid.Parse(System.IO.File.ReadAllText(ResultPath("guest-auto-card")));
+        var product = layout.Cards[cardId];
+        var destination = layout.Slots.OrderBy(p => p.Key).First(p => p.Value.CanPlace(product) && p.Value.CanAutoshelve(product));
+        if (peer == 2) StandNear(destination.Value.Position);
+        else bodies[2].position = destination.Value.Position;
+        yield return WaitForPeers("guest-auto-ready");
+        if (peer == 1) Check(SkillProgress.CanUse((int)CardSkill.Autoshelving), "host has not activated Autoshelving");
+        if (peer == 2)
+        {
+            var slot = layout.SlotIds.First(p => p.Value == destination.Key).Key;
+            Check(net.RequestShelf(product, slot, autoshelving: true), "guest requests personal auto placement");
+        }
+        while (destination.Value.Occupant != product) yield return null;
+        yield return WaitForPeers("guest-auto-placed");
+        Record("Guest auto placement reached all four shops with the host skill idle.");
     }
 
     IEnumerator DismissSkillNotice()

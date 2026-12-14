@@ -139,17 +139,22 @@ internal sealed class CoopShopLayout
         public bool CanAutoshelve(WorldCard card) => CorrectFor(card) &&
             (regular || psa.GetComponentInParent<PsaCabinet>() is PsaCabinet cabinet && !cabinet.ContainsSkillPrint(card));
 
-        public void Place(WorldCard card, bool restoring)
+        public void Restore(WorldCard card, HashSet<CardShelf> changedShelves)
         {
-            if (restoring) CardGroundStack.Untrack(card, restoringRoomPlacement: true);
+            CardGroundStack.Untrack(card, restoringRoomPlacement: true);
             if (regular)
             {
                 var shelf = regular.GetComponentInParent<CardShelf>();
-                if (restoring) regular.RestoreOccupiedCard(card, shelf.SurfacePadding, shelf.IsCorrectPlacement(card, regular), false);
-                else shelf.PlaceCoopCard(card, regular);
+                regular.RestoreOccupiedCard(card, shelf.SurfacePadding, shelf.IsCorrectPlacement(card, regular), false);
+                changedShelves.Add(shelf);
             }
-            else if (restoring) psa.RestoreOccupiedCard(card, false);
-            else psa.PlaceCoopCard(card);
+            else psa.RestoreOccupiedCard(card, false);
+        }
+
+        public void Place(WorldCard card, bool playSound)
+        {
+            if (regular) regular.GetComponentInParent<CardShelf>().PlaceCoopCard(card, regular, playSound);
+            else psa.PlaceCoopCard(card, playSound);
         }
 
         public void Remove(WorldCard card)

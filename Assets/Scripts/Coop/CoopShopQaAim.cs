@@ -96,6 +96,34 @@ public partial class CoopShopQaPlayer
         var area = FindAnyObjectByType<ShopDogArea>();
         var cards = room.BotLayout.Cards.Values.ToArray();
         var hand = PlayerCardHand.Instance;
+        DismissCabinetHelp();
+        for (int storey = 1; storey < ShopDecks.Length; storey++)
+        {
+            float deck = ShopDecks[storey];
+            foreach (int direction in new[] { 1, -1 })
+            {
+                bool checkedCabinet = false;
+                foreach (var slot in room.BotLayout.SlotIds.Keys)
+                {
+                    Vector3 target = slot.transform.position;
+                    float offset = (target.y - deck) * direction;
+                    if (offset < .15f || offset > 2.8f) continue;
+                    Vector3 eye = new Vector3(target.x + .15f, deck - direction * .65f, target.z + .1f);
+                    if (!InteractionOcclusion.CrossesCoopFloor(eye, target)) continue;
+                    new ShopViewpoint { feet = eye - Vector3.up * 1.55f, target = target }.Apply();
+                    var selected = Reticle(false);
+                    var tcg = slot.GetComponentInParent<CardShelf>();
+                    var psa = slot.GetComponentInParent<PsaCabinet>();
+                    Check((!tcg || (reticleController.AimedSkillShelf != tcg && (!selected || selected.GetComponentInParent<CardShelf>() != tcg)))
+                        && (!psa || (reticleController.AimedSkillPsaCabinet != psa && (!selected || selected.GetComponentInParent<PsaCabinet>() != psa))),
+                        "cabinet behind solid floor " + storey + " is not an interaction target");
+                    checkedCabinet = true;
+                    break;
+                }
+                Check(checkedCabinet, "solid floor sightline at storey " + storey + ", direction " + direction);
+            }
+        }
+        Record("upper and lower cabinet targeting blocked across each of the three intermediate decks");
         IEnumerator Pick(Component item, string label)
         {
             DismissCabinetHelp();
@@ -129,6 +157,9 @@ public partial class CoopShopQaPlayer
         BeginPhase("throws across store geometry and guest pickup", 420);
         streamTransport = true;
         yield return EnterFullShop();
+        int throwsHeard = 0;
+        void CountThrow(string cue) { if (cue == GameSoundEffects.Id.CardThrow) throwsHeard++; }
+        GameSoundEffects.CueRequested += CountThrow;
         yield return WaitForPeers("throw-ready");
         var layout = net.BotLayout;
         var normal = layout.Cards.OrderBy(p => p.Key).Where(p => !p.Value.UsesPsaSlab).Take(3).Select(p => (Component)p.Value).ToArray();
@@ -146,6 +177,8 @@ public partial class CoopShopQaPlayer
                 if (card) id = layout.CardIds[card]; else Check(layout.PackId((WorldBoosterPack)item, out id), "pack ID");
                 string phase = "throw-" + site + "-" + type;
                 int receiver = type + 2;
+                int beforeThrow = throwsHeard;
+                yield return WaitForPeers(phase + "-listening");
                 if (peer == 1)
                 {
                     StandNear(item.transform.position);
@@ -188,6 +221,7 @@ public partial class CoopShopQaPlayer
                     Check(card ? localHand.TryDropSelectedCard() : localHand.TryDropHeldPack(), phase + " throw through player hand");
                 }
                 while (!states.TryGetValue(id, out var state) || state.Action != CoopCardAction.Ground) yield return null;
+                Check(throwsHeard - beforeThrow == (peer == 1 ? 1 : 0), phase + " only the thrower hears the throw");
                 var landed = item.transform.position;
                 var rotation = item.transform.rotation;
                 if (peer == 1)
@@ -235,6 +269,7 @@ public partial class CoopShopQaPlayer
                 yield return WaitForPeers(phase + "-recovered");
                 Record($"{phase} landed {agreed:F3}; guest {receiver} recovered {item.name}");
             }
+        GameSoundEffects.CueRequested -= CountThrow;
     }
 }
 #endif

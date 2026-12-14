@@ -16,8 +16,11 @@ public sealed partial class CoopShopCards
         public ulong Actor;
         public CoopCardMessage Grant;
         public float Deadline;
-        public Dictionary<ulong, HandParticipant> Hands;
-        public bool Charged;
+        public int Level, Taken;
+        public uint StartRevision;
+        public bool CouldSort;
+        public Guid Anchor;
+        public HashSet<Guid> CollectedRequests;
     }
 
     readonly uint[] skillVersions = new uint[SkillCatalog.Count];
@@ -25,10 +28,11 @@ public sealed partial class CoopShopCards
     readonly ulong[] skillUnlockers = new ulong[SkillCatalog.Count];
     readonly HashSet<(int skill, int level)> shownSkillUpgrades = new HashSet<(int, int)>();
     readonly SkillCall[] skillCalls = new SkillCall[SkillCatalog.Count];
-    readonly SkillLease[] skillLeases = new SkillLease[SkillCatalog.Count];
+    readonly Dictionary<(ulong actor, int skill), SkillLease> skillLeases = new();
+    readonly List<(ulong actor, int skill)> expiredSkills = new();
     readonly Dictionary<(ulong, int), CoopCardMessage> skillReplies = new Dictionary<(ulong, int), CoopCardMessage>();
-    uint snapshotSerial, skillCheckpointSerial;
-    int receivedSkills, guestRows, publishedRows, tickingSkills;
+    uint snapshotSerial, skillCheckpointSerial, nextSkillRun;
+    int receivedSkills, guestRows, publishedRows;
     float nextSkillSnapshot, nextSkillRetry;
 
     internal int? GuestSkillRows => local == host ? (int?)null : guestRows;
@@ -58,8 +62,7 @@ public sealed partial class CoopShopCards
 
     void DeliverSkill(ulong actor, CoopCardMessage m)
     {
-        if (actor == local && m.Action == CoopCardAction.SkillHandGrant) ApplyHandGrant(m);
-        else if (actor == local) ClientSkillReply(m);
+        if (actor == local) ClientSkillReply(m);
         else send(actor, m);
     }
 
@@ -68,14 +71,12 @@ public sealed partial class CoopShopCards
         if (!IsSkill(m.PhysicalPose) || m.Request == 0) return;
         if (local == host)
         {
-            if (m.Action == CoopCardAction.SkillHandResult) ReceiveHandResult(sender, m);
-            else if (m.Action == CoopCardAction.SkillUse || m.Action == CoopCardAction.SkillUpgrade || m.Action == CoopCardAction.SkillResult)
+            if (m.Action == CoopCardAction.SkillUse || m.Action == CoopCardAction.SkillUpgrade || m.Action == CoopCardAction.SkillResult)
                 HostSkillRequest(sender, m);
         }
         else if (sender == host)
         {
             if (m.Action == CoopCardAction.SkillSnapshot) ReadSkillSnapshot(m);
-            else if (m.Action == CoopCardAction.SkillHandGrant) ApplyHandGrant(m);
             else if (m.Action == CoopCardAction.SkillGrant || m.Action == CoopCardAction.SkillReply) ClientSkillReply(m);
         }
     }
@@ -85,11 +86,11 @@ public sealed partial class CoopShopCards
         if (actor != local && (!cursors.TryGetValue(actor, out var cursor) || cursor.Stream != m.Card)) return;
         int skill = m.PhysicalPose;
         var key = (actor, skill);
-        var lease = skillLeases[skill];
+        skillLeases.TryGetValue(key, out var lease);
         if (m.Action == CoopCardAction.SkillResult && lease != null && lease.Actor == actor
             && m.Card == lease.Grant.Card && m.Request == lease.Grant.Request)
         {
-            RecordHandResult(skill, actor, m.Position.x);
+            FinishSkill(lease, m.Position.x);
             return;
         }
         if (skillReplies.TryGetValue(key, out var last) && last.Card == m.Card && m.Request <= last.Request)
@@ -99,16 +100,14 @@ public sealed partial class CoopShopCards
         }
         if (m.Action == CoopCardAction.SkillResult) return;
         int purchasedLevel = 0;
-        bool eligible = SkillsReady && m.Revision == skillVersions[skill] && lease == null;
-        if (eligible && m.Action == CoopCardAction.SkillUse && SkillProgress.CanUse(skill))
+        bool eligible = SkillsReady && m.Revision == skillVersions[skill];
+        if (eligible && m.Action == CoopCardAction.SkillUse && lease == null && CanActorUse(actor, skill))
         {
             m.Action = CoopCardAction.SkillGrant;
-            lease = skillLeases[skill] = new SkillLease { Actor = actor, Grant = m, Deadline = Time.unscaledTime + 12f };
-            skillVersions[skill]++;
+            m.SkillRun = ++nextSkillRun;
+            skillLeases[key] = new SkillLease { Actor = actor, Grant = m, Deadline = Time.unscaledTime + 12f,
+                Level = SkillProgress.Level(skill), StartRevision = revision, CouldSort = skill == (int)CardSkill.Sort && HeldCount(actor) >= 2 };
             skillCheckpointSerial++;
-            m.SkillRun = skillVersions[skill];
-            lease.Grant = m;
-            SelectSkillHands(lease);
         }
         else
         {
@@ -127,8 +126,7 @@ public sealed partial class CoopShopCards
             m.Position.x = upgraded ? 1f : 0f;
         }
         skillReplies[key] = m;
-        PublishSkill(skill);
-        if (m.Action == CoopCardAction.SkillGrant) GrantOtherHands(lease);
+        if (purchasedLevel > 0) PublishSkill(skill);
         DeliverSkill(actor, m);
         if (purchasedLevel > 1) NotifySkillUpgrade(actor, skill, purchasedLevel);
     }
@@ -178,39 +176,39 @@ public sealed partial class CoopShopCards
         else if (call.Message.Action == CoopCardAction.SkillResult) SendSkillRequest(call.Message);
     }
 
-    void FinishSkill(int skill)
+    void FinishSkill(SkillLease lease, float duration)
     {
-        var lease = skillLeases[skill];
-        skillLeases[skill] = null;
-        skillVersions[skill]++;
+        int skill = lease.Grant.PhysicalPose;
+        var key = (lease.Actor, skill);
+        skillLeases.Remove(key);
+        var valid = duration >= 0f && !float.IsInfinity(duration);
+        bool used = skill == (int)CardSkill.Assemble ? lease.Taken > 0 : valid;
+        if (used) StartActorTimers(lease.Actor, skill, lease.Level, valid ? Mathf.Min(duration, 60f) : 0f);
         skillCheckpointSerial++;
         var reply = lease.Grant;
         reply.Action = CoopCardAction.SkillReply;
-        reply.Position.x = lease.Charged ? 1f : 0f;
-        skillReplies[(lease.Actor, skill)] = reply;
-        PublishSkill(skill);
-        if (IsMember(lease.Actor)) DeliverSkill(lease.Actor, reply);
+        reply.Position.x = used ? 1f : 0f;
+        skillReplies[key] = reply;
+        if (!IsMember(lease.Actor)) return;
+        if (lease.Actor != local) send(lease.Actor, SkillSnapshot(skill, lease.Actor));
+        DeliverSkill(lease.Actor, reply);
     }
 
     void ForgetSkillPeer(ulong actor)
     {
         for (int i = 0; i < SkillCatalog.Count; i++)
         {
-            InterruptHand(i, actor);
+            if (skillLeases.TryGetValue((actor, i), out var lease)) FinishSkill(lease, lease.CouldSort ? 0f : -1f);
             skillReplies.Remove((actor, i));
         }
     }
 
-    void InterruptSkill(int skill)
-    {
-        var lease = skillLeases[skill];
-        foreach (ulong actor in lease.Hands.Keys) InterruptHand(skill, actor);
-    }
-
-    static bool RoomSkillClockRunning()
+    bool RoomSkillClockRunning()
     {
         for (int i = 0; i < SkillCatalog.Count; i++)
             if (SkillProgress.Cooldown(i) > 0f || SkillProgress.ActiveTime(i) > 0f) return true;
+        foreach (var clock in guestClocks.Values)
+            if (clock.readyAt > Time.timeAsDouble) return true;
         return false;
     }
 
@@ -221,23 +219,17 @@ public sealed partial class CoopShopCards
         float now = Time.unscaledTime;
         if (local == host)
         {
-            for (int i = 0; i < skillLeases.Length; i++)
-            {
-                var lease = skillLeases[i];
-                if (lease != null && now >= lease.Deadline) InterruptSkill(i);
-            }
+            expiredSkills.Clear();
+            foreach (var entry in skillLeases)
+                if (now >= entry.Value.Deadline) expiredSkills.Add(entry.Key);
+            foreach (var key in expiredSkills)
+                if (skillLeases.TryGetValue(key, out var lease)) FinishSkill(lease, lease.CouldSort ? 0f : -1f);
             if (now < nextSkillSnapshot) return;
             nextSkillSnapshot = now + 1f;
             bool rowsChanged = publishedRows != SkillProgress.CompletedRows;
             publishedRows = SkillProgress.CompletedRows;
-            int previousTimers = tickingSkills;
-            tickingSkills = 0;
-            for (int i = 0; i < SkillCatalog.Count; i++)
-            {
-                int bit = 1 << i;
-                if (SkillProgress.Cooldown(i) > 0f || SkillProgress.ActiveTime(i) > 0f) tickingSkills |= bit;
-                if (rowsChanged || ((previousTimers | tickingSkills) & bit) != 0) PublishSkill(i);
-            }
+            if (rowsChanged)
+                for (int i = 0; i < SkillCatalog.Count; i++) PublishSkill(i);
         }
         else if (now >= nextSkillRetry)
         {
@@ -249,20 +241,25 @@ public sealed partial class CoopShopCards
     void SendRoomSkills(ulong peer)
     {
         if (!SkillProgress.Ready) return;
-        for (int i = 0; i < SkillCatalog.Count; i++) send(peer, SkillSnapshot(i));
+        for (int i = 0; i < SkillCatalog.Count; i++) send(peer, SkillSnapshot(i, peer));
     }
 
     void PublishSkill(int skill)
     {
-        var snapshot = SkillSnapshot(skill);
-        foreach (ulong peer in members) if (peer != local && cursors.ContainsKey(peer)) send(peer, snapshot);
+        foreach (ulong peer in members) if (peer != local && cursors.ContainsKey(peer)) send(peer, SkillSnapshot(skill, peer));
     }
 
-    CoopCardMessage SkillSnapshot(int skill) => new CoopCardMessage {
-        Action = CoopCardAction.SkillSnapshot, PhysicalPose = (byte)skill,
-        Request = ++snapshotSerial, Revision = skillVersions[skill], Actor = skillUnlockers[skill], Position = new Vector3(SkillProgress.Level(skill),
-        SkillProgress.Cooldown(skill), SkillProgress.ActiveTime(skill)), Velocity = new Vector3(SkillProgress.CompletedRows, 0f, 0f)
-    };
+    CoopCardMessage SkillSnapshot(int skill, ulong peer)
+    {
+        var timers = GuestTimes(peer, skill);
+        return new CoopCardMessage
+        {
+            Action = CoopCardAction.SkillSnapshot, PhysicalPose = (byte)skill,
+            Request = ++snapshotSerial, Revision = skillVersions[skill], Actor = skillUnlockers[skill],
+            Position = new Vector3(SkillProgress.Level(skill), timers.x, timers.y),
+            Velocity = new Vector3(SkillProgress.CompletedRows, 0f, 0f)
+        };
+    }
 
     void ReadSkillSnapshot(CoopCardMessage m)
     {

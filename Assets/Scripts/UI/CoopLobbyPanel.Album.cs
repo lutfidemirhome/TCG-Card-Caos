@@ -60,7 +60,20 @@ public sealed partial class CoopLobbyPanel
         AlbumButton("coop.select_character", -280, -168, 303, OpenWardrobe, art: "Lime");
 
         bool canUse = online && !room.Busy;
-        AlbumButton(LocalizationKeys.CoopCreate, 144, 130, 246, OpenCreate, canUse, icon: "Add");
+        var savedShop = (room as ICoopRoomControls)?.SavedShopTime;
+        if (savedShop.HasValue)
+        {
+            var saved = AlbumButton("coop.my_saved_game", right, 214, 490, () => OpenCreate(true), canUse, art: "Lime");
+            ((RectTransform)saved.transform).sizeDelta = new Vector2(490, 76);
+            var label = saved.GetComponentInChildren<TMP_Text>();
+            label.rectTransform.anchoredPosition = new Vector2(0, 12);
+            label.rectTransform.sizeDelta = new Vector2(445, 50);
+            label.fontSizeMin = 18;
+            label.fontSizeMax = 30;
+            var culture = System.Globalization.CultureInfo.GetCultureInfo(GameLanguages.GetCultureCode(Localization.CurrentLanguage));
+            Text(saved.transform, savedShop.Value.ToString("g", culture), new Vector2(445, 34), new Vector2(0, -17), 20);
+        }
+        AlbumButton(LocalizationKeys.CoopCreate, 144, 130, 246, () => OpenCreate(false), canUse, icon: "Add");
         AlbumButton("coop.browse", 408, 130, 254, () => { browsing = true; roomScrollOffset = 0; room.Search(); MarkDirty(); },
             canUse, icon: "Search");
         Text(contents, T("coop.room_code"), new Vector2(465, 48), new Vector2(right, 45), 32);
@@ -76,7 +89,7 @@ public sealed partial class CoopLobbyPanel
         });
         input.onSubmit.AddListener(_ => { if (join.IsInteractable()) invites.JoinByCode(codeDraft); });
         if (room is ICoopRoomControls controls && controls.CanReconnect)
-            AlbumButton("coop.reconnect", right, -168, 420, controls.Reconnect, !room.Busy);
+            AlbumButton("coop.reconnect", right, -168, 420, controls.Reconnect, canUse);
 
         string status = online ? room.StatusKey : LocalizationKeys.CoopOffline;
         if (!string.IsNullOrEmpty(status))
@@ -220,7 +233,22 @@ public sealed partial class CoopLobbyPanel
     {
         const float left = -277, right = 277;
         bool available = room?.Online == true && !room.Busy;
-        heading.text = T(LocalizationKeys.CoopCreate);
+        var controls = room as ICoopRoomControls;
+        heading.text = T(resumeSavedShop ? "coop.my_saved_game" : LocalizationKeys.CoopCreate);
+        if (confirmOverwrite)
+        {
+            Text(contents, T("coop.replace_save_prompt"), new Vector2(450, 235), new Vector2(left, 35), 35);
+            AlbumButton("load.confirm_no", right, -34, 360, Back, art: "Orange");
+            AlbumButton("load.confirm_yes", right, 54, 360, () =>
+            {
+                if (room?.Online != true || room.Busy) return;
+                confirmOverwrite = false;
+                room.Host(inviteOnly, formPassword, CoopShopStart.ReplaceSave);
+                MarkDirty();
+            }, available, art: "Lime");
+            RoomFormStatus(room);
+            return;
+        }
         Text(contents, T("coop.visibility"), new Vector2(460, 85), new Vector2(left, 135), 36);
         Text(contents, T(LocalizationKeys.CoopOptionalPassword), new Vector2(475, 85), new Vector2(right, 135), 36);
 
@@ -246,11 +274,22 @@ public sealed partial class CoopLobbyPanel
 
         var input = InputField(available, true, 447, new Vector2(right, 40));
         input.onValueChanged.AddListener(value => formPassword = value);
-        void Host() { if (room?.Online == true && !room.Busy) room.Host(inviteOnly, formPassword); }
+        void Host()
+        {
+            if (room?.Online != true || room.Busy) return;
+            if (!resumeSavedShop && controls?.SavedShopTime != null)
+            {
+                confirmOverwrite = true;
+                MarkDirty();
+                return;
+            }
+            room.Host(inviteOnly, formPassword, resumeSavedShop ? CoopShopStart.Resume : CoopShopStart.New);
+        }
         input.onSubmit.AddListener(_ => Host());
         RoomFormStatus(room);
         AlbumButton(LocalizationKeys.CoopBack, left, -320, 375, Back, art: "Orange");
-        AlbumButton(LocalizationKeys.CoopCreate, right, -320, 375, Host, available, art: "Lime", icon: "Add");
+        AlbumButton(resumeSavedShop ? "coop.continue" : LocalizationKeys.CoopCreate, right, -320, 375,
+            Host, available, art: "Lime", icon: resumeSavedShop ? null : "Add");
     }
 
     static Image AlbumImage(string name, Transform parent, Vector2 size, Vector2 position)

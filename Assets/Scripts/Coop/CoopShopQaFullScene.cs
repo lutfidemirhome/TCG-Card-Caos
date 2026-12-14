@@ -28,7 +28,7 @@ public partial class CoopShopQaPlayer
         public IReadOnlyList<CoopRoomInfo> PublicRooms => Array.Empty<CoopRoomInfo>();
         public void Leave() => CoopSession.SetRooms(null);
         public void Search() {} public void Join(ulong id) {} public void Invite() {}
-        public void Host(bool hidden, string password) {} public void StartShop() {}
+        public void Host(bool hidden, string password, CoopShopStart shop) {} public void StartShop() {}
         public void SubmitPassword(string password) {}
     }
 
@@ -125,6 +125,13 @@ public partial class CoopShopQaPlayer
     {
         BeginPhase("four full shops from MenuScene", 300);
         yield return EnterFullShop();
+        int packOpens = 0, shelfSounds = 0;
+        void CountCue(string cue)
+        {
+            if (cue == GameSoundEffects.PackId.PackOpen) packOpens++;
+            if (cue == GameSoundEffects.Id.CardShelfPlace) shelfSounds++;
+        }
+        GameSoundEffects.CueRequested += CountCue;
         yield return WaitForPeers("full-ready");
         if (peer == 4)
         {
@@ -147,10 +154,14 @@ public partial class CoopShopQaPlayer
             StandNear(upstairs);
             WriteMarker("carried-upstairs");
             while (!Exists("open-upstairs")) yield return null;
+            StartMeasuringAction("guest opens Japanese pack");
             Check(localHand.TryOpenHeldPackFromInput(), "guest opens pack upstairs");
             while (!localHand.IsAwaitingRevealCollect) yield return null;
+            FinishMeasuringAction();
+            StartMeasuringAction("guest collects Japanese pack");
             localHand.RequestRevealCollect();
             while (localHand.IsOpeningPack) yield return null;
+            FinishMeasuringAction();
             WriteMarker("opened-upstairs");
         }
         if (peer == 1)
@@ -255,7 +266,13 @@ public partial class CoopShopQaPlayer
         }
         while (net.CorrectPlacements(3) == 0) yield return null;
         Check(net.CorrectPlacements(2) == 3 && net.CorrectPlacements(3) == 1, "independent player totals");
+        while (product.IsFlyingToShelf) yield return null;
         yield return WaitForPeers("ranked-pack-product");
+        GameSoundEffects.CueRequested -= CountCue;
+        Check(packOpens == (peer == 3 ? 1 : 0), "only the guest opening the Japanese pack hears it: " + packOpens);
+        int expectedPlacements = peer == 2 ? 3 : peer == 3 ? 1 : 0;
+        Check(shelfSounds == expectedPlacements, "only own shelf placements sound: " + shelfSounds);
+        Record("pack open cues=" + packOpens + "; regular/PSA shelf cues=" + shelfSounds);
         Record("verified three displays, five Japanese products, returning player and individual standings 3/1/0/0");
         yield return RejoinAfterLeavingCardsOnStairs();
         if (peer == 1)

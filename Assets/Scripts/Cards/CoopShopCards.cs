@@ -100,6 +100,7 @@ public sealed partial class CoopShopCards : IDisposable
             Rotation = card ? card.ThrowRotation : pose.rotation, Velocity = velocity });
     }
 #endif
+    internal bool IsGuest => local != host;
     public bool ReadyForInteraction => local == host || sharedProgress.HasValue;
     public static bool WaitingForShop => CoopSession.InShop && (Active != null
         ? !Active.ReadyForInteraction : CoopSession.Rooms?.InRoom == true);
@@ -108,7 +109,7 @@ public sealed partial class CoopShopCards : IDisposable
     public static bool SlotPending(Component slot) => Active != null && Active.IsSlotPending(slot);
 
     public CoopShopCards(ulong local, ulong host, IReadOnlyList<ulong> members,
-        Action<ulong, CoopCardMessage> send, Func<ulong, Transform> playerBody, Func<int, float> handSkillEffect = null,
+        Action<ulong, CoopCardMessage> send, Func<ulong, Transform> playerBody,
         Func<ulong, CoopCardMessage, bool> trySendCatchup = null)
     {
         shopScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
@@ -118,7 +119,6 @@ public sealed partial class CoopShopCards : IDisposable
         this.send = send;
         this.trySendCatchup = trySendCatchup ?? ((peer, message) => { send(peer, message); return true; });
         this.playerBody = playerBody;
-        applyHandSkill = handSkillEffect ?? CardSkillController.ApplySharedHandSkill;
         layout = new CoopShopLayout();
         FindRoomKeys();
         flights = new CoopCardFlights(local == host, BroadcastMotion, Commit);
@@ -204,6 +204,7 @@ public sealed partial class CoopShopCards : IDisposable
                 foreach (var request in retry) send(host, request);
             }
         }
+        if (ReadyForInteraction && restoredShelves.Count > 0) RefreshRestoredSigns();
         TickPacks();
         if (local == host && lastBodyPoses.Count != 0)
         {
@@ -229,6 +230,7 @@ public sealed partial class CoopShopCards : IDisposable
     public bool RequestShelf(WorldCard card, Component slot, bool autoshelving = false)
     {
         if (!slot || !layout.SlotIds.TryGetValue(slot, out var key) || !layout.Slots[key].CanPlace(card) || IsSlotPending(slot)) return false;
+        if (local != host && !InReach(local, layout.Slots[key].Position, checkFloor: true)) return false;
         // Shelve requests carry no physics pose. This flag asks the host to recheck the automatic placement rules.
         return Request(new CoopCardMessage { Action = CoopCardAction.Shelve, Card = layout.CardIds[card], Slot = key,
             PhysicalPose = (byte)(autoshelving ? 1 : 0) });
@@ -453,9 +455,10 @@ public sealed partial class CoopShopCards : IDisposable
         // All those poses belong to one throw until another inventory action wins.
         bool sameThrow = IsFloorPickup(m.Action) && throwStartRevision.TryGetValue(m.Card, out uint start) &&
             m.Revision >= start && m.Revision <= old.Revision;
-        bool sameAssembleRun = m.Action == CoopCardAction.AssemblePickup && m.SkillRun != 0 &&
-            old.Action == CoopCardAction.Held && old.SkillRun == m.SkillRun;
-        if ((old.Revision == m.Revision || sameThrow || sameAssembleRun) && TryChange(sender, old, m)) return true;
+        bool competingAssemble = m.Action == CoopCardAction.AssemblePickup && old.Action == CoopCardAction.Held &&
+            old.SkillRun != 0 && old.Actor != sender && skillLeases.TryGetValue((sender, (int)CardSkill.Assemble), out var lease) &&
+            m.SkillRun == lease.Grant.SkillRun && old.Revision > lease.StartRevision;
+        if ((old.Revision == m.Revision || sameThrow || competingAssemble) && TryChange(sender, old, m)) return true;
         if (sender == local) ClearPending(m.Card);
         else
         {
@@ -524,8 +527,8 @@ public sealed partial class CoopShopCards : IDisposable
             switch (m.Action)
             {
                 case CoopCardAction.Shelve:
-                    if (!layout.Slots.TryGetValue(m.Slot, out var slot) || !slot.CanPlace(card) || !InReach(actor, slot.Position)) return false;
-                    if (m.PhysicalPose != 0 && (SkillProgress.ActiveTime((int)CardSkill.Autoshelving) <= 0f || !slot.CanAutoshelve(card)))
+                    if (!layout.Slots.TryGetValue(m.Slot, out var slot) || !slot.CanPlace(card) || !InReach(actor, slot.Position, checkFloor: true)) return false;
+                    if (m.PhysicalPose != 0 && (!ActorHasActiveSkill(actor, (int)CardSkill.Autoshelving) || !slot.CanAutoshelve(card)))
                         return false;
                     m.PhysicalPose = 0;
                     // Row ownership may change later. Replay the host decision at placement time.
@@ -552,10 +555,12 @@ public sealed partial class CoopShopCards : IDisposable
         return norm > .99f && norm < 1.01f;
     }
 
-    bool InReach(ulong actor, Vector3 position)
+    bool InReach(ulong actor, Vector3 position, bool checkFloor = false)
     {
         Transform body = playerBody(actor);
-        return body && (body.position + Vector3.up - position).sqrMagnitude <= 36f;
+        // Steam sends the character root at its feet. The co-op camera sits 1.6 m above it.
+        return body && (body.position + Vector3.up - position).sqrMagnitude <= 36f
+            && (!checkFloor || !InteractionOcclusion.CrossesCoopFloor(body.position + Vector3.up * 1.6f, position));
     }
 
     Vector3 DropPosition(ulong actor, Vector3 fallback)
@@ -723,12 +728,13 @@ public sealed partial class CoopShopCards : IDisposable
                     var body = playerBody(m.Actor);
                     if (body && body.TryGetComponent<CoopAvatarView>(out var view)) view.ReachFor(display.Position, .4f);
                 }
-                display.Place(card, restoring);
+                if (restoring) display.Restore(card, restoredShelves);
+                else display.Place(card, m.Actor == local);
                 break;
             case CoopCardAction.Flight:
                 bool predicted = flights.IsPredicted(m.Card);
                 flights.Start(card, m);
-                if (!restoring && !predicted && previous.Action == CoopCardAction.Held) GameSoundEffects.Play(GameSoundEffects.Id.CardThrow);
+                if (m.Actor == local && !restoring && !predicted && previous.Action == CoopCardAction.Held) GameSoundEffects.Play(GameSoundEffects.Id.CardThrow);
                 break;
             case CoopCardAction.Ground:
                 flights.Land(card, m);

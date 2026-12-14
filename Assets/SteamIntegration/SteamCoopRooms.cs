@@ -65,7 +65,8 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopPlayerProfile, ICoopRoom
     JoinStep joinStep;
     CSteamID expectedOwner;
     byte[] createKey;
-    bool createPrivate, resume;
+    bool createPrivate;
+    CoopShopStart hostShop;
     CSteamID reconnect;
     public ulong LocalId => local.m_SteamID;
     public string DisplayName => SteamFriends.GetPersonaName();
@@ -99,8 +100,7 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopPlayerProfile, ICoopRoom
         if (!IsHost || id == LocalId || !peers.Contains(id)) return;
         if (SteamMatchmaking.SetLobbyData(lobby, "tcg_removed_" + id, "1")) RefreshLobby();
     }
-    public bool CanResume => IsHost && CoopShopCards.HasSave(LocalId);
-    public void ContinueShop() { if (CanResume) StartShop(true); }
+    public DateTime? SavedShopTime => CoopShopCards.LastSaveTime(LocalId);
     public bool CanReconnect => reconnect.IsValid() && CanRequest;
     public void Reconnect() { if (CanReconnect) Join(reconnect.m_SteamID); }
     static bool OpenPhase(CSteamID id) => SteamMatchmaking.GetLobbyData(id, PhaseKey) == Waiting ||
@@ -183,8 +183,8 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopPlayerProfile, ICoopRoom
             if (cards == null)
             {
                 cards = new SteamCoopCards(lobby.m_SteamID, LocalId, HostId, shopPeers, presence.PlayerBody);
-                if (IsHost && !CoopShopCards.Active.UseCheckpoint(CoopShopCards.SavePath(LocalId), resume))
-                { EndRoom(resume ? "coop.save_failed" : "save.failed"); return; }
+                if (IsHost && !CoopShopCards.Active.UseCheckpoint(CoopShopCards.SavePath(LocalId), hostShop == CoopShopStart.Resume))
+                { EndRoom(hostShop == CoopShopStart.Resume ? "coop.save_failed" : "save.failed"); return; }
             }
             cards.Tick();
             if (!IsHost && cards.ConnectionTimedOut)
@@ -237,10 +237,13 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopPlayerProfile, ICoopRoom
         SetStatus(failure ? LocalizationKeys.CoopFailed : rooms.Count == 0 ? LocalizationKeys.CoopEmpty : null);
     }
 
-    public void Host(bool inviteOnly, string password)
+    public void Host(bool inviteOnly, string password, CoopShopStart shop)
     {
         if (!CanRequest || (password != null && password.Length > CoopSession.MaxPasswordLength)) return;
+        if (shop == CoopShopStart.Resume && !SavedShopTime.HasValue) { SetStatus("coop.save_failed"); return; }
+        if (shop == CoopShopStart.New && SavedShopTime.HasValue) { SetStatus(LocalizationKeys.CoopFailed); return; }
         createPrivate = inviteOnly;
+        hostShop = shop;
         var type = inviteOnly ? ELobbyType.k_ELobbyTypePrivate : ELobbyType.k_ELobbyTypePublic;
         var call = SteamMatchmaking.CreateLobby(type, CoopSession.Capacity);
         if (call == SteamAPICall_t.Invalid) { SetStatus(LocalizationKeys.CoopFailed); return; }
@@ -601,7 +604,7 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopPlayerProfile, ICoopRoom
         if (InRoom) reconnect = default;
         if (InRoom && locallyReady && !CoopSession.InShop)
         {
-            if (SteamMatchmaking.GetLobbyData(lobby, PhaseKey) == Playing) CoopSession.BeginShop(freshHost: IsHost && !resume);
+            if (SteamMatchmaking.GetLobbyData(lobby, PhaseKey) == Playing) CoopSession.BeginShop(freshHost: IsHost && hostShop != CoopShopStart.Resume);
             else if (IsHost && startRequested && peers.TrueForAll(Ready)) LaunchShop();
         }
         CoopSession.Notify();
@@ -614,12 +617,9 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopPlayerProfile, ICoopRoom
         else SetStatus(LocalizationKeys.CoopOverlay);
     }
 
-    public void StartShop() => StartShop(false);
-
-    void StartShop(bool fromSave)
+    public void StartShop()
     {
         if (!IsHost || !CoopSession.CanEnter || !Online) return;
-        resume = fromSave;
         startRequested = true;
         SetReady(true);
         RefreshLobby();
@@ -628,6 +628,8 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopPlayerProfile, ICoopRoom
     void LaunchShop()
     {
         startRequested = false;
+        if (hostShop == CoopShopStart.Resume && !SavedShopTime.HasValue) { EndRoom("coop.save_failed"); return; }
+        if (hostShop == CoopShopStart.New && SavedShopTime.HasValue) { EndRoom(LocalizationKeys.CoopFailed); return; }
         foreach (ulong id in peers)
             if (!SteamMatchmaking.SetLobbyData(lobby, "tcg_played_" + id, "1")) { SetReady(false); SetStatus(LocalizationKeys.CoopFailed); return; }
         if (!SteamMatchmaking.SetLobbyData(lobby, PhaseKey, Playing))
@@ -636,7 +638,7 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopPlayerProfile, ICoopRoom
             SetStatus(LocalizationKeys.CoopFailed);
             return;
         }
-        CoopSession.BeginShop(freshHost: IsHost && !resume);
+        CoopSession.BeginShop(freshHost: IsHost && hostShop != CoopShopStart.Resume);
     }
 
     void SetStatus(string key) { StatusKey = key; CoopSession.Notify(); }
@@ -690,7 +692,8 @@ internal sealed class SteamCoopRooms : ICoopRooms, ICoopPlayerProfile, ICoopRoom
             SteamMatchmaking.LeaveLobby(lobby);
         }
         lobby = host = default;
-        IsLocked = IsPrivate = resume = false;
+        IsLocked = IsPrivate = false;
+        hostShop = CoopShopStart.New;
         rooms.Clear();
         names.Clear();
         peers.Clear();

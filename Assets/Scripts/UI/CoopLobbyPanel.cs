@@ -16,7 +16,7 @@ public sealed partial class CoopLobbyPanel : MonoBehaviour
     readonly List<CoopFriend> friends = new List<CoopFriend>();
     readonly HashSet<ulong> invitations = new HashSet<ulong>();
     bool previousInteractable, dirty;
-    bool creating, inviteOnly, wasPrompt;
+    bool creating, resumeSavedShop, inviteOnly, wasPrompt;
     string formPassword = string.Empty;
     int page;
     bool wardrobe, confirmOverwrite;
@@ -85,7 +85,7 @@ public sealed partial class CoopLobbyPanel : MonoBehaviour
     void Open()
     {
         if (!CoopSession.CanEnter) return;
-        wardrobe = confirmOverwrite = false;
+        wardrobe = creating = resumeSavedShop = confirmOverwrite = false;
         removeTarget = 0;
         browsing = viewingFriends = revealCode = false;
         codeDraft = string.Empty;
@@ -195,7 +195,7 @@ public sealed partial class CoopLobbyPanel : MonoBehaviour
         {
             formPassword = string.Empty;
             wasPrompt = prompt;
-            if (prompt) creating = false;
+            if (prompt) creating = confirmOverwrite = false;
         }
         bool roomBrowser = browsing && room?.Online == true && !room.InRoom && !prompt && !creating && !wardrobe;
         bool isHome = !wardrobe && room?.InRoom != true && !prompt && !creating && !roomBrowser;
@@ -207,13 +207,13 @@ public sealed partial class CoopLobbyPanel : MonoBehaviour
         if (wardrobe) { DrawWardrobe(); return; }
         if (room?.InRoom == true)
         {
-            creating = browsing = false;
+            creating = browsing = confirmOverwrite = false;
             codeDraft = formPassword = string.Empty;
             if (viewingFriends && room is ICoopRoomInvites inviteList) DrawFriends(room, inviteList);
             else DrawLobby(room);
             return;
         }
-        viewingFriends = revealCode = confirmOverwrite = false;
+        viewingFriends = revealCode = false;
         removeTarget = 0;
         invitations.Clear();
         if (createForm) { DrawCreateRoom(room); return; }
@@ -229,28 +229,21 @@ public sealed partial class CoopLobbyPanel : MonoBehaviour
         var invites = room as ICoopRoomInvites;
         bool host = room.IsHost;
         int count = room.Members.Count;
-        if (host && controls != null && (confirmOverwrite || removeTarget != 0))
+        if (host && controls != null && removeTarget != 0)
         {
             int targetIndex = -1;
             for (int i = 0; i < controls.Players.Count; i++)
                 if (controls.Players[i] == removeTarget) targetIndex = i;
-            if (confirmOverwrite || (targetIndex >= 0 && !controls.Ready(removeTarget)))
+            if (targetIndex >= 0 && !controls.Ready(removeTarget))
             {
-                string prompt = confirmOverwrite ? T("save.overwrite_confirm") :
-                    Localization.Format("coop.remove_confirm", room.Members[targetIndex]);
+                string prompt = Localization.Format("coop.remove_confirm", room.Members[targetIndex]);
                 Text(contents, prompt, new Vector2(445, 230), new Vector2(-277, 38), 37);
                 AlbumButton("load.confirm_no", 277, -34, 360, Back, art: "Orange");
                 AlbumButton("load.confirm_yes", 277, 54, 360, () =>
                 {
-                    bool overwrite = confirmOverwrite;
                     ulong id = removeTarget;
-                    confirmOverwrite = false;
                     removeTarget = 0;
-                    if (room.IsHost && room.InRoom)
-                    {
-                        if (overwrite) room.StartShop();
-                        else if (!controls.Ready(id)) controls.RemovePlayer(id);
-                    }
+                    if (room.IsHost && room.InRoom && !controls.Ready(id)) controls.RemovePlayer(id);
                     MarkDirty();
                 }, art: "Lime");
                 return;
@@ -315,19 +308,7 @@ public sealed partial class CoopLobbyPanel : MonoBehaviour
             AlbumButton(controls.Ready(controls.LocalId) ? "coop.unready" : "coop.ready",
                 right, -75, 445, controls.ToggleReady, art: controls.Ready(controls.LocalId) ? "Blue" : "Lime");
         else if (host)
-        {
-            bool canResume = controls?.CanResume == true;
-            AlbumButton(canResume ? LocalizationKeys.CoopStart : "coop.ready", right, -75, 445,
-                () => { if (controls?.CanResume == true) { confirmOverwrite = true; MarkDirty(); } else room.StartShop(); }, art: "Lime");
-            if (canResume)
-            {
-                var date = CoopShopCards.LastSaveTime(controls.LocalId);
-                string caption = T("coop.continue");
-                if (date.HasValue) caption += "\n" + date.Value.ToString("g", System.Globalization.CultureInfo.GetCultureInfo(
-                    GameLanguages.GetCultureCode(Localization.CurrentLanguage)));
-                AlbumButton("coop.continue", right, -156, 445, controls.ContinueShop, caption: caption);
-            }
-        }
+            AlbumButton("coop.ready", right, -75, 445, room.StartShop, art: "Lime");
         AlbumButton(LocalizationKeys.CoopInvite, left, -156, 445, () =>
         {
             if (invites == null) room.Invite();
@@ -616,9 +597,11 @@ public sealed partial class CoopLobbyPanel : MonoBehaviour
         Arrow("›", 1, page < pages - 1);
     }
 
-    void OpenCreate()
+    void OpenCreate(bool fromSave)
     {
         creating = true;
+        resumeSavedShop = fromSave;
+        confirmOverwrite = false;
         inviteOnly = false;
         formPassword = string.Empty;
         MarkDirty();
@@ -653,7 +636,7 @@ public sealed partial class CoopLobbyPanel : MonoBehaviour
     {
         if (room?.Online != true) Note(LocalizationKeys.CoopOffline, y);
         else if (room?.StatusKey == LocalizationKeys.CoopFailed || room?.StatusKey == LocalizationKeys.CoopWorking
-            || room?.StatusKey == LocalizationKeys.CoopWrongPassword) Note(room.StatusKey, y);
+            || room?.StatusKey == LocalizationKeys.CoopWrongPassword || room?.StatusKey == "coop.save_failed") Note(room.StatusKey, y);
     }
 
     TMP_InputField InputField(bool enabled, bool password, float width, Vector2 position)

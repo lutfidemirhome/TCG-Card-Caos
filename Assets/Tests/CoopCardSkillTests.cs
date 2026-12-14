@@ -40,10 +40,10 @@ public sealed class CoopCardSkillTests
         typeof(CoopSession).GetProperty(nameof(CoopSession.InShop)).SetValue(null, wasInShop);
     }
 
-    void StartRoom(ulong local, Func<int, float> handSkill = null)
+    void StartRoom(ulong local)
     {
         room = new CoopShopCards(local, Host, new[] { Host, Guest, Other },
-            (peer, value) => sent.Add((peer, value)), _ => root.transform, handSkill);
+            (peer, value) => sent.Add((peer, value)), _ => root.transform);
     }
 
     WorldCard Spawn(Vector3 position, CardDefinition art = null, PsaCardSet language = PsaCardSet.English)
@@ -57,6 +57,51 @@ public sealed class CoopCardSkillTests
 
     static Guid Id(WorldCard card) => Guid.Parse(PersistentId.Resolve(card));
 
+    void UseGuestSkill(ulong actor, CardSkill skill)
+    {
+        var stream = Guid.NewGuid();
+        room.Receive(actor, new CoopCardMessage { Action = CoopCardAction.Sync, Card = stream, Request = 4 });
+        room.Receive(actor, new CoopCardMessage { Action = CoopCardAction.SkillUse, Card = stream, Request = 1, PhysicalPose = (byte)skill });
+        var result = sent.Last(x => x.peer == actor && x.packet.Action == CoopCardAction.SkillGrant).packet;
+        result.Action = CoopCardAction.SkillResult;
+        result.Position.x = 0f;
+        room.Receive(actor, result);
+    }
+
+    [Test]
+    public void CheckpointRestoresTheUsingGuestsTimerOnly()
+    {
+        int skill = (int)CardSkill.ShelfGuide;
+        string path = System.IO.Path.Combine(Application.temporaryCachePath, Guid.NewGuid() + ".json");
+        try
+        {
+            StartRoom(Host);
+            Assert.That(room.UseCheckpoint(path, false), Is.True);
+            UseGuestSkill(Guest, CardSkill.ShelfGuide);
+            Assert.That(room.FlushCheckpoint(), Is.True);
+            room.Dispose();
+            SkillProgress.Restore(null, true);
+            StartRoom(Host);
+            Assert.That(room.UseCheckpoint(path, true), Is.True);
+            Assert.That(SkillProgress.CanUse(skill), Is.True);
+            sent.Clear();
+            foreach (var actor in new[] { Guest, Other })
+            {
+                room.Receive(actor, new CoopCardMessage { Action = CoopCardAction.Sync, Card = Guid.NewGuid(), Request = 4 });
+                var state = sent.Single(x => x.peer == actor && x.packet.Action == CoopCardAction.SkillSnapshot &&
+                    x.packet.PhysicalPose == skill).packet.Position;
+                Assert.That(state.x, Is.EqualTo(1));
+                Assert.That(state.y, Is.EqualTo(actor == Guest ? SkillCatalog.Cooldown(skill, 1) : 0).Within(.1f));
+                Assert.That(state.z, Is.EqualTo(actor == Guest ? SkillCatalog.Effect(skill, 1) : 0).Within(.1f));
+            }
+        }
+        finally
+        {
+            System.IO.File.Delete(path);
+            System.IO.File.Delete(path + ".bak");
+        }
+    }
+
     [TestCase(CardSkill.Sort, false)]
     [TestCase(CardSkill.Sort, true)]
     [TestCase(CardSkill.ShelfGuide, false)]
@@ -65,37 +110,24 @@ public sealed class CoopCardSkillTests
     [TestCase(CardSkill.Insight, true)]
     [TestCase(CardSkill.Autoshelving, false)]
     [TestCase(CardSkill.Autoshelving, true)]
-    public void EmptyInitiatorCanUseAnEligibleTeammatesHandOnce(CardSkill ability, bool guestHasCards)
+    public void GuestUsesOnlyTheirOwnHand(CardSkill ability, bool guestHasCards)
     {
-        int skill = (int)ability, hostCalls = 0, guestCalls = 0;
-        var fromGuest = new List<CoopCardMessage>();
-        using var guestRoom = new CoopShopCards(Guest, Host, new[] { Host, Guest, Other },
-            (_, value) => fromGuest.Add(value), _ => root.transform,
-            _ => { guestCalls++; return guestHasCards ? 0f : -1f; });
+        int skill = (int)ability;
         StartRoom(Host);
-        guestRoom.Tick();
-        room.Receive(Guest, fromGuest.Single(x => x.Action == CoopCardAction.Sync));
-        foreach (var item in sent.ToArray()) if (item.peer == Guest) guestRoom.Receive(Host, item.packet);
-        Assert.That(guestRoom.SkillsReady, Is.True);
-        fromGuest.Clear();
-        guestRoom.Tick();
-        room.Receive(Guest, fromGuest.Single(x => x.Action == CoopCardAction.Sync && (x.Request & 4) != 0));
+        var stream = Guid.NewGuid();
+        room.Receive(Guest, new CoopCardMessage { Action = CoopCardAction.Sync, Card = stream, Request = 4 });
         sent.Clear();
-        Assert.That(room.RequestSkillUse(skill, () => { hostCalls++; return -1f; }), Is.True);
-        var grant = sent.Single(x => x.peer == Guest && x.packet.Action == CoopCardAction.SkillHandGrant).packet;
-        Assert.That(sent.Any(x => x.peer == Other && x.packet.Action == CoopCardAction.SkillHandGrant), Is.False);
-        Assert.That(hostCalls, Is.EqualTo(1));
-        room.Receive(Other, new CoopCardMessage { Action = CoopCardAction.Sync, Card = Guid.NewGuid(), Request = 4 });
-        Assert.That(sent.Any(x => x.peer == Other && x.packet.Action == CoopCardAction.SkillHandGrant), Is.False,
-            "Joining during an ongoing skill does not replay the original button press");
-        guestRoom.Receive(Host, grant);
-        guestRoom.Receive(Host, grant);
-        Assert.That(guestCalls, Is.EqualTo(1));
-        var results = fromGuest.Where(m => m.Action == CoopCardAction.SkillHandResult).ToArray();
-        Assert.That(results.Length, Is.EqualTo(2));
-        foreach (var result in results) room.Receive(Guest, result);
-        Assert.That(SkillProgress.Cooldown(skill) > 0f, Is.EqualTo(guestHasCards));
-        Assert.That(SkillProgress.ActiveTime(skill), Is.EqualTo(guestHasCards && ability != CardSkill.Sort ? SkillCatalog.Effect(skill, 1) : 0));
+        room.Receive(Guest, new CoopCardMessage { Action = CoopCardAction.SkillUse, Card = stream, Request = 1, PhysicalPose = (byte)skill });
+        var result = sent.Single(x => x.peer == Guest && x.packet.Action == CoopCardAction.SkillGrant).packet;
+        result.Action = CoopCardAction.SkillResult;
+        result.Position.x = guestHasCards ? 0f : -1f;
+        room.Receive(Guest, result);
+        room.Receive(Guest, result);
+        Assert.That(sent.Any(x => x.packet.Action == CoopCardAction.SkillHandGrant), Is.False);
+        var timers = sent.Last(x => x.peer == Guest && x.packet.Action == CoopCardAction.SkillSnapshot).packet.Position;
+        Assert.That(timers.y > 0, Is.EqualTo(guestHasCards));
+        Assert.That(timers.z > 0, Is.EqualTo(guestHasCards && ability != CardSkill.Sort));
+        Assert.That(SkillProgress.CanUse(skill), Is.True, "Host timers are independent of the guest");
     }
 
     [Test]
@@ -107,16 +139,20 @@ public sealed class CoopCardSkillTests
         var contested = Spawn(Vector3.right * 10f, art);
         var alternative = Spawn(Vector3.right * 11f, art);
         var spare = Spawn(Vector3.right * 12f, art);
-        StartRoom(Host, _ => -1f);
+        StartRoom(Host);
         var guestStream = Guid.NewGuid();
         room.Receive(Guest, new CoopCardMessage { Action = CoopCardAction.Sync, Card = guestStream, Request = 4 });
-        room.Receive(Other, new CoopCardMessage { Action = CoopCardAction.Sync, Card = Guid.NewGuid(), Request = 4 });
+        var otherStream = Guid.NewGuid();
+        room.Receive(Other, new CoopCardMessage { Action = CoopCardAction.Sync, Card = otherStream, Request = 4 });
         room.Receive(Guest, new CoopCardMessage { Action = CoopCardAction.Take, Card = Id(firstAnchor), Request = 1 });
         room.Receive(Other, new CoopCardMessage { Action = CoopCardAction.Take, Card = Id(secondAnchor), Request = 1 });
         room.Receive(Guest, new CoopCardMessage { Action = CoopCardAction.SkillUse, PhysicalPose = (byte)CardSkill.Assemble,
             Card = guestStream, Request = 2 });
         var initiator = sent.Single(x => x.peer == Guest && x.packet.Action == CoopCardAction.SkillGrant).packet;
-        var teammate = sent.Single(x => x.peer == Other && x.packet.Action == CoopCardAction.SkillHandGrant).packet;
+        Assert.That(sent.Any(x => x.peer == Other && x.packet.Action == CoopCardAction.SkillHandGrant), Is.False);
+        room.Receive(Other, new CoopCardMessage { Action = CoopCardAction.SkillUse, PhysicalPose = (byte)CardSkill.Assemble,
+            Card = otherStream, Request = 2 });
+        var teammate = sent.Single(x => x.peer == Other && x.packet.Action == CoopCardAction.SkillGrant).packet;
         var take = new CoopCardMessage { Action = CoopCardAction.AssemblePickup, Slot = Id(firstAnchor), Card = Id(contested),
             SkillRun = initiator.SkillRun, Request = 3 };
         room.Receive(Guest, take);
@@ -127,9 +163,8 @@ public sealed class CoopCardSkillTests
         Assert.That(contested.IsInHand && alternative.IsInHand && !spare.IsInHand, Is.True);
         initiator.Action = CoopCardAction.SkillResult;
         room.Receive(Guest, initiator);
-        Assert.That(SkillProgress.Cooldown((int)CardSkill.Assemble), Is.GreaterThan(0f),
-            "All hands see the cooldown as soon as one use succeeds");
-        teammate.Action = CoopCardAction.SkillHandResult;
+        Assert.That(SkillProgress.Cooldown((int)CardSkill.Assemble), Is.Zero);
+        teammate.Action = CoopCardAction.SkillResult;
         room.Receive(Other, teammate);
         room.Tick();
         var collected = sent.Where(x => x.peer == Guest && x.packet.Action == CoopCardAction.Held && x.packet.SkillRun != 0)
@@ -183,8 +218,7 @@ public sealed class CoopCardSkillTests
         use.Action = CoopCardAction.SkillResult;
         use.Position.x = -1f;
         room.Receive(Guest, use);
-        Assert.That(SkillProgress.Cooldown((int)CardSkill.Assemble), Is.GreaterThan(0f),
-            "Host-confirmed card transfer consumes the shared use even after a failed acknowledgment");
+        Assert.That(sent.Last(x => x.peer == Guest && x.packet.Action == CoopCardAction.SkillSnapshot).packet.Position.y, Is.Positive);
     }
 
     [Test]
@@ -224,7 +258,7 @@ public sealed class CoopCardSkillTests
             Revision = 4, Request = 3, SkillRun = sent.Last(x => x.peer == Guest && x.packet.Action == CoopCardAction.SkillGrant).packet.SkillRun });
         skill.Action = CoopCardAction.SkillResult;
         room.Receive(Guest, skill);
-        Assert.That(product.IsInHand && SkillProgress.Cooldown((int)CardSkill.Assemble) > 0f, Is.True);
+        Assert.That(product.IsInHand && SkillProgress.Cooldown((int)CardSkill.Assemble) == 0f, Is.True);
     }
 
     [Test]
@@ -249,6 +283,67 @@ public sealed class CoopCardSkillTests
         Assert.That(sent.Any(e => e.peer == Other && e.packet.Action == CoopCardAction.Denied && e.packet.Card == take.Card), Is.True);
         Assert.That(sent.Where(e => e.packet.Action == CoopCardAction.Held && e.packet.Card == take.Card)
             .Select(e => e.packet.Actor).Distinct(), Is.EquivalentTo(new[] { Guest }));
+    }
+
+    [TestCase(false, false, true, "Gallery tile 3")]
+    [TestCase(false, true, false, "Floor_Var01 (18)")]
+    [TestCase(true, false, false, "Deck slab 2")]
+    [TestCase(true, true, true, "Gallery tile 6")]
+    public void ShelvingRequiresAnOpenPathAcrossStoreys(bool psa, bool auto, bool lookingUp, string floorName)
+    {
+        root.transform.position = new Vector3(32f, 8f, 32f);
+        var seat = new GameObject("Target slot");
+        seat.transform.SetParent(root.transform, false);
+        seat.transform.localPosition = Vector3.up * (lookingUp ? 3.4f : -1f);
+        Component slot;
+        CardDefinition art = null;
+        if (psa)
+        {
+            var cabinet = root.AddComponent<PsaCabinet>();
+            var graded = seat.AddComponent<PsaCabinetSlot>();
+            graded.SetSlotNumber(8);
+            cabinet.CollectSlots();
+            slot = graded;
+        }
+        else
+        {
+            var shelf = root.AddComponent<CardShelf>();
+            var regular = seat.AddComponent<CardShelfSlot>();
+            shelf.RefreshSlotCache();
+            art = CardCatalog.All.First(c => c.ShelfCategoryId == shelf.CategoryId && c.ShelfSlotNumber == regular.SlotNumber);
+            slot = regular;
+        }
+        bool singleSided = floorName.StartsWith("Gallery tile ", StringComparison.Ordinal);
+        var floor = singleSided ? GameObject.CreatePrimitive(PrimitiveType.Plane) : new GameObject();
+        floor.name = floorName;
+        floor.transform.SetParent(root.transform, false);
+        floor.transform.localPosition = Vector3.up * (lookingUp ? 2.5f : -.3f);
+        if (singleSided) floor.transform.localScale = new Vector3(.3f, 1f, .3f);
+        else floor.AddComponent<BoxCollider>().size = new Vector3(3f, .2f, 3f);
+        var card = Spawn(root.transform.position + Vector3.up, art, PsaCardSet.Japanese);
+        Physics.SyncTransforms();
+        StartRoom(Host);
+        var layout = typeof(CoopShopCards).GetField("layout", Private).GetValue(room);
+        var ids = (Dictionary<Component, Guid>)layout.GetType().GetField("SlotIds").GetValue(layout);
+        room.Receive(Guest, new CoopCardMessage { Action = CoopCardAction.Take, Card = Id(card), Request = 1 });
+        if (auto) UseGuestSkill(Guest, CardSkill.Autoshelving);
+        var placement = new CoopCardMessage { Action = CoopCardAction.Shelve, Card = Id(card), Slot = ids[slot],
+            PhysicalPose = (byte)(auto ? 1 : 0), Request = 2, Revision = 1 };
+        var eye = root.transform.position + Vector3.up * 1.6f;
+        var ray = new Ray(eye, seat.transform.position - eye);
+        var range = Vector3.Distance(eye, seat.transform.position);
+        Assert.That(InteractionOcclusion.IsOccluded(ray, range, 6f), Is.True);
+        room.Receive(Guest, placement);
+        Assert.That(card.IsInHand, Is.True);
+        Assert.That(sent.Any(x => x.peer == Guest && x.packet.Action == CoopCardAction.Denied && x.packet.Card == Id(card)), Is.True);
+
+        floor.transform.position += Vector3.right * 4f;
+        Physics.SyncTransforms();
+        Assert.That(InteractionOcclusion.IsOccluded(ray, range, 6f), Is.False, "An open gallery is a valid sightline");
+        placement.Request++;
+        room.Receive(Guest, placement);
+        Assert.That(sent.Any(x => x.peer == Guest && x.packet.Action == CoopCardAction.Denied && x.packet.Request == placement.Request), Is.False);
+        Assert.That(psa ? ((PsaCabinetSlot)slot).OccupiedCard : ((CardShelfSlot)slot).OccupiedCard, Is.SameAs(card));
     }
 
     [TestCase(PsaCardSet.English)]
@@ -298,9 +393,14 @@ public sealed class CoopCardSkillTests
         var ids = (Dictionary<Component, Guid>)layout.GetType().GetField("SlotIds").GetValue(layout);
         room.Receive(Guest, new CoopCardMessage { Action = CoopCardAction.Take, Card = Id(first), Request = 1 });
         room.Receive(Other, new CoopCardMessage { Action = CoopCardAction.Take, Card = Id(duplicate), Request = 1 });
-        SkillProgress.Used((int)CardSkill.Autoshelving);
         room.Receive(Guest, new CoopCardMessage { Action = CoopCardAction.Shelve, PhysicalPose = 1, Card = Id(first),
             Slot = ids[left], Request = 2, Revision = 1 });
+        Assert.That(left.IsEmpty && first.IsInHand, Is.True, "Auto placement requires the owner's activation");
+        UseGuestSkill(Guest, CardSkill.Autoshelving);
+        UseGuestSkill(Other, CardSkill.Autoshelving);
+        Assert.That(SkillProgress.ActiveTime((int)CardSkill.Autoshelving), Is.Zero);
+        room.Receive(Guest, new CoopCardMessage { Action = CoopCardAction.Shelve, PhysicalPose = 1, Card = Id(first),
+            Slot = ids[left], Request = 3, Revision = 1 });
         room.Receive(Other, new CoopCardMessage { Action = CoopCardAction.Shelve, PhysicalPose = 1, Card = Id(duplicate),
             Slot = ids[right], Request = 2, Revision = 2 });
         Assert.That(left.OccupiedCard, Is.SameAs(first));
@@ -309,7 +409,7 @@ public sealed class CoopCardSkillTests
     }
 
     [Test]
-    public void LateGuestSeesSharedMarkersAndCanAutoshelveTheirOwnCard()
+    public void RejoiningGuestSeesPersonalMarkersAndCanAutoshelveTheirOwnCard()
     {
         var shelf = root.AddComponent<CardShelf>();
         var holder = new GameObject("Shared target slot");

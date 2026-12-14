@@ -75,7 +75,7 @@ public sealed class CardSkillController : MonoBehaviour
     internal static bool SkillsReady => SkillProgress.Ready &&
         (!CoopSession.InShop || CoopShopCards.Active?.SkillsReady == true);
 
-    // The timed window is shared. Each player's hand and aimed row are local.
+    // Effects use the local player's timers, hand and aimed row.
     internal static bool EffectActive(CardSkill skill) =>
         SkillsReady && SkillProgress.ActiveTime((int)skill) > 0f;
 
@@ -127,15 +127,9 @@ public sealed class CardSkillController : MonoBehaviour
         return true;
     }
 
-    internal static float ApplySharedHandSkill(int skill)
+    float UseLocalHand(int skill)
     {
-        var controller = FindAnyObjectByType<CardSkillController>();
-        return controller ? controller.UseLocalHand(skill, fromRoom: true) : -1f;
-    }
-
-    float UseLocalHand(int skill, bool fromRoom = false)
-    {
-        if (!this || !isActiveAndEnabled || (!fromRoom && GamePause.IsPaused) || GameSceneLoader.IsLoading) return -1f;
+        if (!this || !isActiveAndEnabled || GamePause.IsPaused || GameSceneLoader.IsLoading) return -1f;
         PlayerCardHand hand = PlayerCardHand.Instance;
         if (!hand || hand.IsHandInputLocked || hand.IsAwaitingRevealCollect) return -1f;
         bool success = false;
@@ -197,9 +191,8 @@ public sealed class CardSkillController : MonoBehaviour
         CardGroundStack.CopyCardsForSkill(_ground);
         foreach (WorldCard card in _ground)
         {
-            if (!card || !card.gameObject.activeInHierarchy || card.IsInHand || card.IsFlyingToShelf
-                || card.IsPackReveal || card.IsShelfRowCompleteLocked) continue;
-            if (!group.Matches(card)) continue;
+            if (!group.Matches(card) || card.IsInHand || card.IsFlyingToShelf || card.IsPackReveal
+                || !card.gameObject.activeInHierarchy || card.IsShelfRowCompleteLocked) continue;
             if (card.GetComponentInParent<CardShelfSlot>() != null || card.GetComponentInParent<PsaCabinetSlot>() != null) continue;
             _matching.Add(card);
         }

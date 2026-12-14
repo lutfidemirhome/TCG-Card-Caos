@@ -348,9 +348,11 @@ public sealed class ShopDogArea : MonoBehaviour
 
     internal bool IsFootSupport(Collider surface)
     {
-        return surface && ((additionalWalkableSurfaces != null && Array.IndexOf(additionalWalkableSurfaces, surface) >= 0)
-            || IsWalkableRoot(surface.transform));
+        return surface && (IsListedFloor(surface) || IsWalkableRoot(surface.transform));
     }
+
+    bool IsListedFloor(Collider surface) => additionalWalkableSurfaces != null && Array.IndexOf(additionalWalkableSurfaces, surface) >= 0;
+    internal static bool IsStructuralFloor(Collider surface) => roomArea && roomArea.IsListedFloor(surface);
 
     internal bool TryFootHeight(Vector3 point, float feetY, out float height, float extraDepth = 0f)
     {

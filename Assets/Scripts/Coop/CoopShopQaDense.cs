@@ -105,6 +105,28 @@ public partial class CoopShopQaPlayer
         Check(net.UseCheckpoint(copy, true), "open isolated room " + filename);
     }
 
+    ShopDogArea denseArea;
+
+    void StandAtDenseShelf(int actor, Component slot, Vector3 target)
+    {
+        Transform cabinet = slot is CardShelfSlot ? slot.GetComponentInParent<CardShelf>().transform
+            : slot.GetComponentInParent<PsaCabinet>().transform;
+        float floor = denseArea.FloorBelow(cabinet.position.y);
+        for (int i = 0; i < 16; i++)
+        {
+            var feet = target + Quaternion.Euler(0, i * 22.5f, 0) * Vector3.back;
+            if (!denseArea.TryFootHeight(feet, floor, out float height)) continue;
+            feet.y = height;
+            var eye = feet + Vector3.up * 1.6f;
+            var aim = target - eye;
+            if (InteractionOcclusion.IsOccluded(new Ray(eye, aim), aim.magnitude, 6f)) continue;
+            if (actor == peer) new ShopViewpoint { feet = feet, target = target }.Apply();
+            else bodies[actor].position = feet;
+            return;
+        }
+        Check(false, $"no visible standing position at cabinet {cabinet.name}, floor {floor:F2}, slot {target:F2}");
+    }
+
     IEnumerator PlaceAsGuest(int actor, Guid id, Guid slotId, string phase)
     {
         var layout = net.BotLayout;
@@ -122,8 +144,7 @@ public partial class CoopShopQaPlayer
             Check(localHand.TryPickup(card), phase + " pickup");
         }
         while (!card.IsHeld) { DismissCabinetHelp(); yield return null; }
-        if (peer == actor) StandNear(display.Position);
-        else bodies[actor].position = display.Position - Vector3.forward;
+        StandAtDenseShelf(actor, component, display.Position);
         WriteMarker(phase + "-shelf-ready-" + peer);
         while (!Exists(phase + "-shelf-ready-1")) yield return null;
         if (mode == "dense-resume") yield return WaitForPeers(phase + "-held");
@@ -143,6 +164,19 @@ public partial class CoopShopQaPlayer
             Check(layout.CardIds[slot.Occupant] == pair.Key && slot.CorrectFor(slot.Occupant), "wrong print " + pair.Value);
             count++;
         }
+        if (phase == "reopened" || phase == "late-join")
+        {
+            int complete = 0;
+            foreach (var shelf in FindObjectsByType<CardShelf>())
+            {
+                var frame = shelf.GetComponentInChildren<CabinetSignCompleteView>(true);
+                bool hasFrame = frame && frame.gameObject.activeInHierarchy;
+                Check(hasFrame == shelf.IsComplete(), "restored sign must match its contents: " + shelf.name);
+                if (hasFrame) complete++;
+            }
+            Check(complete > 0, "restored completed signs");
+            Record(complete + " completed green signs before further interaction");
+        }
         Check(count == expected, "local occupied slots " + count + " expected " + expected);
         using var sha = SHA256.Create();
         var digest = Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(SavedDisplays(layout))));
@@ -161,6 +195,7 @@ public partial class CoopShopQaPlayer
         if (!resume && peer == 4) while (!Exists("ready-2") || !Exists("ready-3")) yield return null;
         double start = Time.realtimeSinceStartupAsDouble;
         yield return EnterFullShop();
+        denseArea = FindAnyObjectByType<ShopDogArea>();
         var layout = net.BotLayout;
         var plan = ReadDisplayPlan();
         var components = layout.SlotIds.ToDictionary(p => p.Value, p => p.Key);
@@ -193,7 +228,7 @@ public partial class CoopShopQaPlayer
                     StandNear(card.transform.position);
                     Check(localHand.TryPickup(card), "host takes a second card during join");
                     yield return AwaitShopAction(() => card.IsHeld, "host pickup during join");
-                    StandNear(layout.Slots[extra.Value].Position);
+                    StandAtDenseShelf(1, components[extra.Value], layout.Slots[extra.Value].Position);
                     Check(net.RequestShelf(card, components[extra.Value]), "host shelves during join");
                     Check(!Exists("ready-4"), "both placements happened while fourth peer was receiving the snapshot");
                     Record("host and guest 2 shelved two distinct cards before guest 4 became interactive");
@@ -222,8 +257,8 @@ public partial class CoopShopQaPlayer
                         var card = localHand.SelectedHeldCard;
                         if (!card || !card.IsHeld) { yield return null; continue; }
                         var slot = plan[layout.CardIds[card]];
-                        StandNear(layout.Slots[slot].Position);
-                        Check(net.RequestShelf(card, components[slot]), "host place " + card.name);
+                        StandAtDenseShelf(1, components[slot], layout.Slots[slot].Position);
+                        Check(net.RequestShelf(card, components[slot]), $"host place {card.name} at {layout.Slots[slot].Position:F2} from {localHand.transform.position:F2}");
                     }
                 }
                 yield return EmptyHand();

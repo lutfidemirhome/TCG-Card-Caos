@@ -28,10 +28,11 @@ public class CoopLobbyNavigationTests
         public string DisplayName { get; set; } = "Mavi <TCG>";
         public ulong HostId => 1;
         public bool AllowJoin => true;
-        public bool CanResume { get; set; }
-        public int NewShopRequests;
+        public System.DateTime? SavedShopTime { get; set; }
+        public CoopShopStart? HostedShop;
+        public int StartRequests;
         public ulong Removed;
-        public bool CanReconnect => false;
+        public bool CanReconnect { get; set; }
         public string RoomCode => "00000001-12345678-00000001";
         public IReadOnlyList<ulong> Players => new ulong[] { 1, 2 };
         public IReadOnlyList<string> Members => new[] { "Host", "Guest" };
@@ -60,14 +61,15 @@ public class CoopLobbyNavigationTests
         public void GetOnlineFriends(List<CoopFriend> friends) { friends.Clear(); friends.Add(new CoopFriend(3, "Friend")); }
         public bool InviteFriend(ulong id) { Invited = id; return true; }
         public void Leave() { InRoom = GuestReady = NeedsPassword = false; results.Clear(); CoopSession.Notify(); }
-        public void Host(bool inviteOnly, string password)
+        public void Host(bool inviteOnly, string password, CoopShopStart shop)
         {
+            HostedShop = shop;
             IsPrivate = inviteOnly;
             IsLocked = !string.IsNullOrEmpty(password);
             HostedPassword = password;
         }
         public void ConfirmHostedRoom() { IsHost = InRoom = true; CoopSession.Notify(); }
-        public void StartShop() => NewShopRequests++;
+        public void StartShop() => StartRequests++;
         public void SubmitPassword(string password)
         {
             Assert.That(NeedsPassword, Is.True);
@@ -80,7 +82,6 @@ public class CoopLobbyNavigationTests
         public void ToggleJoin() => Assert.Fail();
         public void RemovePlayer(ulong id) => Removed = id;
         public void Reconnect() => Assert.Fail();
-        public void ContinueShop() => Assert.Fail();
     }
 
     sealed class StoredAppearance : System.IDisposable
@@ -191,21 +192,77 @@ public class CoopLobbyNavigationTests
     }
 
     [UnityTest]
-    public IEnumerator HostConfirmsReplacingShopAndRemovingUnreadyGuest()
+    public IEnumerator ExistingSaveIsSelectedOnHomeBeforeHosting()
     {
-        room.IsHost = room.CanResume = true;
-        room.Join(12);
+        Assert.That(menu.GetComponentsInChildren<TMP_Text>().Any(t => t.text == Localization.Get("coop.my_saved_game")), Is.False);
+        var savedAt = new System.DateTime(2026, 10, 4, 19, 45, 0);
+        room.SavedShopTime = savedAt;
+        room.CanReconnect = true;
+        CoopSession.Notify();
         yield return null;
-        Click(LocalizationKeys.CoopStart);
+        var originalLanguage = Localization.CurrentLanguage;
+        try
+        {
+            for (int i = 0; i < GameLanguages.Count; i++)
+            {
+                Localization.SetLanguagePreview((GameLanguage)i);
+                yield return null;
+                var saved = ButtonWith(Localization.Get("coop.my_saved_game"));
+                var labels = saved.GetComponentsInChildren<TMP_Text>();
+                foreach (var label in labels)
+                {
+                    label.ForceMeshUpdate();
+                    Assert.That(label.isTextTruncated, Is.False, label.text);
+                }
+                var culture = System.Globalization.CultureInfo.GetCultureInfo(GameLanguages.GetCultureCode((GameLanguage)i));
+                Assert.That(labels.Select(label => label.text), Does.Contain(savedAt.ToString("g", culture)));
+                var reconnect = ButtonWith(Localization.Get("coop.reconnect"));
+                Assert.That(reconnect.IsInteractable(), Is.True);
+                Assert.That(((RectTransform)saved.transform).anchoredPosition.y,
+                    Is.GreaterThan(((RectTransform)reconnect.transform).anchoredPosition.y + 66));
+            }
+        }
+        finally { Localization.SetLanguagePreview(originalLanguage); }
+        yield return null;
+        Click("coop.my_saved_game");
+        yield return null;
+        Click(LocalizationKeys.CoopPrivate);
+        yield return null;
+        menu.GetComponentInChildren<TMP_InputField>().text = "resume-42";
+        Click("coop.continue");
+        Assert.That(room.HostedShop, Is.EqualTo(CoopShopStart.Resume));
+        Assert.That(room.HostedPassword, Is.EqualTo("resume-42"));
+        Assert.That(room.IsPrivate, Is.True);
+        Assert.That(room.StartRequests, Is.Zero);
+        room.ConfirmHostedRoom();
+        yield return null;
+        Assert.That(menu.GetComponentsInChildren<TMP_Text>().Any(t => t.text == Localization.Get("coop.continue")), Is.False);
+        Click("coop.ready");
+        Assert.That(room.StartRequests, Is.EqualTo(1));
+    }
+
+    [UnityTest]
+    public IEnumerator HostConfirmsNewGameBeforeCreatingRoomAndMayRemoveUnreadyGuest()
+    {
+        room.SavedShopTime = System.DateTime.Now;
+        CoopSession.Notify();
+        yield return null;
+        Click(LocalizationKeys.CoopCreate);
+        yield return null;
+        Assert.That(menu.GetComponentsInChildren<TMP_Text>().Any(t => t.text == Localization.Get("coop.continue")), Is.False);
+        Click(LocalizationKeys.CoopCreate);
         yield return null;
         Click("load.confirm_no");
         yield return null;
-        Assert.That(room.NewShopRequests, Is.Zero);
-        Click(LocalizationKeys.CoopStart);
+        Assert.That(room.HostedShop, Is.Null);
+        Click(LocalizationKeys.CoopCreate);
         yield return null;
         Click("load.confirm_yes");
+        Assert.That(room.HostedShop, Is.EqualTo(CoopShopStart.ReplaceSave));
+        room.ConfirmHostedRoom();
         yield return null;
-        Assert.That(room.NewShopRequests, Is.EqualTo(1));
+        Assert.That(room.StartRequests, Is.Zero);
+        Assert.That(menu.GetComponentsInChildren<TMP_Text>().Any(t => t.text == Localization.Get("coop.my_saved_game")), Is.False);
         Click("coop.remove");
         yield return null;
         Click("load.confirm_no");

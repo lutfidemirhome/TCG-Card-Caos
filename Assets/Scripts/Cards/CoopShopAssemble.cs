@@ -25,9 +25,8 @@ public sealed partial class CoopShopCards
 
     bool TryAssemblePickup(ulong actor, CoopCardMessage request, CoopCardMessage previous)
     {
-        var hands = skillLeases[(int)CardSkill.Assemble]?.Hands;
-        if (hands == null || !hands.TryGetValue(actor, out var hand) || request.SkillRun != hand.Token
-            || hand.Done || hand.Taken >= hand.Limit || request.Card == request.Slot
+        if (!skillLeases.TryGetValue((actor, (int)CardSkill.Assemble), out var hand)
+            || request.SkillRun != hand.Grant.SkillRun || hand.Taken >= SkillCatalog.Effect((int)CardSkill.Assemble, hand.Level) || request.Card == request.Slot
             || hand.Anchor != Guid.Empty && hand.Anchor != request.Slot
             || !states.TryGetValue(request.Slot, out var anchor) || anchor.Action != CoopCardAction.Held || anchor.Actor != actor
             || !layout.Cards.TryGetValue(request.Slot, out WorldCard selected)
@@ -35,7 +34,7 @@ public sealed partial class CoopShopCards
             || HeldCount(actor) >= CardDimensions.MaxHandSize || hand.CollectedRequests?.Contains(request.Card) == true)
             return false;
 
-        if (previous.Action == CoopCardAction.Held && previous.SkillRun == request.SkillRun)
+        if (previous.Action == CoopCardAction.Held && previous.SkillRun != 0 && previous.Actor != actor && previous.Revision > hand.StartRevision)
             card = NearestAssembleAlternative(selected, playerBody(actor));
         else if (previous.Revision != 0 && previous.Action != CoopCardAction.Ground && previous.Action != CoopCardAction.Flight)
             return false;
@@ -45,7 +44,7 @@ public sealed partial class CoopShopCards
         (hand.CollectedRequests ??= new HashSet<Guid>()).Add(request.Card);
         hand.Taken++;
         Commit(new CoopCardMessage { Action = CoopCardAction.Held, Actor = actor, Card = layout.CardIds[card], Slot = request.Card,
-            SkillRun = hand.Token, Request = request.Request, PhysicalPose = (byte)(hand.Taken - 1),
+            SkillRun = hand.Grant.SkillRun, Request = request.Request, PhysicalPose = (byte)(hand.Taken - 1),
             Position = card.transform.position, Rotation = card.transform.rotation });
         return true;
     }

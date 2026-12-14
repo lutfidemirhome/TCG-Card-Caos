@@ -187,7 +187,7 @@ public class InteractionController : MonoBehaviour
             aimedPack,
             aimedPackDistance);
 
-        UpdateReticleTarget(interactable, HitBuffer, hitCount);
+        UpdateReticleTarget(interactable, ray, HitBuffer, hitCount);
 
         AimedSkillShelf = interactable as CardShelf;
         if (AimedSkillShelf == null && interactable is WorldCard shelfCard)
@@ -316,7 +316,7 @@ public class InteractionController : MonoBehaviour
         _cachedSkillRow = -2;
     }
 
-    void UpdateReticleTarget(IInteractable target, RaycastHit[] hits, int count)
+    void UpdateReticleTarget(IInteractable target, Ray ray, RaycastHit[] hits, int count)
     {
         if (target is CardShelf || target is PsaCabinetSlot)
         {
@@ -352,7 +352,8 @@ public class InteractionController : MonoBehaviour
             }
         if (nearest != null && (nearest.GetComponentInParent<PsaCabinet>() != null
             || nearest.GetComponentInParent<PsaCabinetSlot>() != null
-            || nearest.GetComponentInParent<CardShelf>() != null))
+            || nearest.GetComponentInParent<CardShelf>() != null)
+            && (!CoopSession.InShop || !InteractionOcclusion.IsOccluded(ray, distance, interactDistance)))
             CurrentReticleTarget = ReticleTarget.Cabinet;
     }
 

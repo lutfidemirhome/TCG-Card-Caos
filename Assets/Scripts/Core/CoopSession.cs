@@ -20,6 +20,8 @@ public readonly struct CoopRoomInfo
     }
 }
 
+public enum CoopShopStart { New, ReplaceSave, Resume }
+
 // The game assembly stays independent of Steamworks.NET.
 public interface ICoopRooms
 {
@@ -34,7 +36,7 @@ public interface ICoopRooms
     IReadOnlyList<string> Members { get; }
     string StatusKey { get; }
     void Search();
-    void Host(bool inviteOnly, string password);
+    void Host(bool inviteOnly, string password, CoopShopStart shop);
     void SubmitPassword(string password);
     void Join(ulong lobby);
     void Invite();
@@ -62,8 +64,7 @@ public interface ICoopRoomControls : ICoopShopRoster
     bool AllowJoin { get; }
     void ToggleJoin();
     void RemovePlayer(ulong id);
-    bool CanResume { get; }
-    void ContinueShop();
+    DateTime? SavedShopTime { get; }
     bool CanReconnect { get; }
     void Reconnect();
 }

@@ -148,8 +148,14 @@ public class GameSoundEffects : MonoBehaviour
             _instance = null;
     }
 
+#if UNITY_EDITOR || TCG_SILENT_QA
+    internal static event System.Action<string> CueRequested;
+#endif
     void PlayInternal(string resourceFolder, string clipName, float volumeScale)
     {
+#if UNITY_EDITOR || TCG_SILENT_QA
+        CueRequested?.Invoke(clipName);
+#endif
         if (GameAudioSettings.SilentQa || !GameAudioSettings.SfxEnabled)
             return;
 

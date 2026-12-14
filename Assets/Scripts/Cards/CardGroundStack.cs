@@ -27,7 +27,7 @@ public static class CardGroundStack
     // Skills observe membership changes without invalidating the cabinet/HUD progress cache.
     public static ulong MembershipRevision { get; private set; }
 
-    internal static bool ContainsSkillCard(WorldCard card) => GroundCardSet.Contains(card) || PhysicsCardSet.Contains(card);
+    internal static bool ContainsSkillCard(WorldCard card) => GroundIndex.ContainsKey(card) || PhysicsCardSet.Contains(card);
 
     public static void CopyCardsForSkill(List<WorldCard> destination)
     {
@@ -39,13 +39,13 @@ public static class CardGroundStack
         for (int i = 0; i < PhysicsCards.Count; i++)
         {
             WorldCard card = PhysicsCards[i];
-            if (card != null && !GroundCardSet.Contains(card))
+            if (card != null && !GroundIndex.ContainsKey(card))
                 destination.Add(card);
         }
     }
 
     static readonly List<WorldCard> GroundCards = new List<WorldCard>(512);
-    static readonly HashSet<WorldCard> GroundCardSet = new HashSet<WorldCard>();
+    static readonly Dictionary<WorldCard, int> GroundIndex = new Dictionary<WorldCard, int>(512);
     static readonly List<WorldCard> ClusterScratch = new List<WorldCard>(16);
     static readonly List<WorldCard> OpenScratch = new List<WorldCard>(16);
     static readonly List<WorldCard> CellScratch = new List<WorldCard>(32);
@@ -94,7 +94,7 @@ public static class CardGroundStack
 
     public static void Track(WorldCard card)
     {
-        if (card == null || !GroundCardSet.Add(card))
+        if (card == null || !GroundIndex.TryAdd(card, GroundCards.Count))
             return;
 
         GroundCards.Add(card);
@@ -117,7 +117,7 @@ public static class CardGroundStack
         if (card == null)
             return;
 
-        // ClearAll can empty GroundCardSet before deferred destruction reaches OnDisable.
+        // ClearAll can empty GroundIndex before deferred destruction reaches OnDisable.
         // Release support references independently so those old cards cannot remain in piles.
         if (LandingColliderRefCounts.ContainsKey(card))
         {
@@ -128,39 +128,31 @@ public static class CardGroundStack
             }
         }
 
-        if (!GroundCardSet.Remove(card))
+        if (!GroundIndex.TryGetValue(card, out int index))
             return;
 
         MembershipRevision++;
         Vector3 removedPos = card.transform.position;
-        RemoveFromList(card);
+        GroundIndex.Remove(card);
+        int last = GroundCards.Count - 1;
+        if (index != last)
+        {
+            var moved = GroundCards[last];
+            GroundCards[index] = moved;
+            GroundIndex[moved] = index;
+        }
+        GroundCards.RemoveAt(last);
         RemoveFromSpatialBucket(card);
 
         if (GroundCards.Count >= BulkFlatStackThreshold)
-            RefreshCellAt(removedPos, restoringRoomPlacement);
-    }
-
-    static void RemoveFromList(WorldCard card)
-    {
-        for (int i = GroundCards.Count - 1; i >= 0; i--)
-        {
-            if (GroundCards[i] != card)
-                continue;
-
-            int last = GroundCards.Count - 1;
-            if (i != last)
-                GroundCards[i] = GroundCards[last];
-
-            GroundCards.RemoveAt(last);
-            return;
-        }
+            RefreshCellAt(removedPos, restoringRoomPlacement || CoopShopCards.Active?.IsGuest == true);
     }
 
     public static void ClearAll()
     {
         if (GroundCards.Count > 0) MembershipRevision++;
         GroundCards.Clear();
-        GroundCardSet.Clear();
+        GroundIndex.Clear();
         SpatialBuckets.Clear();
         SpatialCellByCard.Clear();
     }
@@ -319,16 +311,16 @@ public static class CardGroundStack
     /// other share one — handing the whole cell to the pile layout stacked them into a floating
     /// staircase, and this runs on every pickup once the floor holds a few hundred cards.
     /// </summary>
-    static void RefreshCellAt(Vector3 worldPos, bool restoringRoomPlacement)
+    static void RefreshCellAt(Vector3 worldPos, bool useSpatialIndex)
     {
         float cellSize = SpatialCellSize;
         long key = CellKey(worldPos, cellSize);
         CellSeedScratch.Clear();
 
-        // During room replay, stationary cards already have a spatial entry. Shelving a
-        // restored card only removes that entry. Its old neighbours are still in their cells.
+        // Restored cards and guest replicas maintain the spatial index as they move.
+        // Only neighbours of the removed card can have lost their support.
         List<WorldCard> candidates = GroundCards;
-        if (restoringRoomPlacement)
+        if (useSpatialIndex)
         {
             EnsureSpatialBucketsBuilt();
             if (!SpatialBuckets.TryGetValue(key, out candidates)) return;
@@ -345,7 +337,7 @@ public static class CardGroundStack
         }
 
         RelayoutSeen.Clear();
-        bool spatialBucketsRebuilt = restoringRoomPlacement;
+        bool spatialBucketsRebuilt = useSpatialIndex;
         for (int i = 0; i < CellSeedScratch.Count; i++)
         {
             WorldCard seed = CellSeedScratch[i];
@@ -731,8 +723,11 @@ public static class CardGroundStack
             return;
 
         long key = CellKey(card.transform.position, SpatialCellSize);
-        if (SpatialCellByCard.TryGetValue(card, out long previousKey) && previousKey != key)
+        if (SpatialCellByCard.TryGetValue(card, out long previousKey))
+        {
+            if (previousKey == key) return;
             RemoveFromSpatialBucket(card);
+        }
 
         if (!SpatialBuckets.TryGetValue(key, out List<WorldCard> bucket))
         {
@@ -974,7 +969,7 @@ public static class CardGroundStack
             return;
 
         PhysicsCards.Add(card);
-        if (!GroundCardSet.Contains(card))
+        if (!GroundIndex.ContainsKey(card))
             MembershipRevision++;
     }
 
@@ -983,7 +978,7 @@ public static class CardGroundStack
         if (card == null || !PhysicsCardSet.Remove(card))
             return;
 
-        if (!GroundCardSet.Contains(card))
+        if (!GroundIndex.ContainsKey(card))
             MembershipRevision++;
         for (int i = PhysicsCards.Count - 1; i >= 0; i--)
         {

@@ -107,8 +107,7 @@ public sealed class SkillMarker : MonoBehaviour
         marker._cabinetMask = new Material(mask) { hideFlags = HideFlags.HideAndDontSave };
         marker._cabinetFill = new Material(fill) { hideFlags = HideFlags.HideAndDontSave };
         marker._cabinetMask.SetFloat("_ZTest", (float)CompareFunction.Always);
-        // Match OutlineVisible: keep the silhouette mask, but let scene depth hide occluded edges.
-        marker._cabinetFill.SetFloat("_ZTest", (float)CompareFunction.LessEqual);
+        marker._cabinetFill.SetFloat("_ZTest", (float)(CoopSession.InShop ? CompareFunction.Always : CompareFunction.LessEqual));
         marker._cabinetFill.SetColor("_OutlineColor", CardOutlineSettings.GetPaletteOrDefaults().shelfCorrect);
         marker._cabinetFill.SetFloat("_OutlineWidth", 6f);
 
@@ -215,6 +214,7 @@ public sealed class SkillMarker : MonoBehaviour
         obj.transform.SetParent(parent, false);
         obj.GetComponent<MeshFilter>().sharedMesh = mesh;
         MeshRenderer renderer = obj.GetComponent<MeshRenderer>();
+        renderer.allowOcclusionWhenDynamic = !CoopSession.InShop;
         var materials = new Material[mesh.subMeshCount];
         for (int i = 0; i < materials.Length; i++) materials[i] = material;
         renderer.sharedMaterials = materials;

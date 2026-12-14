@@ -160,6 +160,8 @@ public partial class CoopShopQaPlayer : MonoBehaviour
             yield return DenseRoom();
         else if (mode == "aim-shop")
             yield return ReticleShop();
+        else if (mode == "guest-burst")
+            yield return GuestBurst();
         else if (mode == "throw-shop")
             yield return ThrowRecovery();
         else if (mode == "busy-empty" || mode == "busy-full")
@@ -198,7 +200,7 @@ public partial class CoopShopQaPlayer : MonoBehaviour
             if (CoopSession.Rooms?.Online != true)
             {
                 var actions = lobby.GetComponentsInChildren<Button>().Where(b => b.IsInteractable()).Select(Caption).ToArray();
-                Check(actions.Length == 2 && actions.Contains(Localization.Get("coop.character")) &&
+                Check(actions.Length == 2 && actions.Contains(Localization.Get("coop.select_character")) &&
                     actions.Contains(Localization.Get(LocalizationKeys.CoopBack)), "offline lobby offers character and back only");
             }
             double startedAt = Time.realtimeSinceStartupAsDouble;

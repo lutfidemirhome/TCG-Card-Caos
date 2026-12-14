@@ -7,7 +7,8 @@ using UnityEngine;
 internal sealed class CoopCardFlights
 {
     const float Interval = 1f / 15f;
-    const float MaxPredictionTime = Interval * 3f;
+    const float MaxPredictionTime = .45f;
+    const float MaxLeadTime = .15f;
     const float LeadDecayRate = .35f;
     sealed class Flight
     {
@@ -17,6 +18,7 @@ internal sealed class CoopCardFlights
         public Quaternion FromRotation;
         public float SampleTime;
         public float PredictionTime;
+        public float CheckedHorizon;
         public float LeadExpiresAt;
         public uint Sequence;
     }
@@ -50,7 +52,7 @@ internal sealed class CoopCardFlights
         {
             // Keep the Q press's presentation clock until the first authoritative motion sample.
             float now = Time.unscaledTime;
-            float lead = Mathf.Min(now - prediction.SampleTime, MaxPredictionTime);
+            float lead = Mathf.Min(now - prediction.SampleTime, MaxLeadTime);
             prediction.LeadExpiresAt = now + lead / LeadDecayRate;
             prediction.State = m;
             return;
@@ -58,19 +60,33 @@ internal sealed class CoopCardFlights
         else ShowGround(card, m.Position, m.Rotation, true);
         tracked[m.Card] = new Flight { Card = card, State = m, From = card.transform.position,
             FromRotation = card.transform.rotation, SampleTime = Time.unscaledTime,
-            PredictionTime = host ? 0f : PredictionTime(m, MaxPredictionTime) };
+            PredictionTime = host ? 0f : PredictionTime(m, Interval * 2f), CheckedHorizon = Interval * 2f };
     }
 
     // Bridge a few missing 15 Hz poses. A missed update near a wall or floor must not
     // extrapolate through it. Only the host decides impacts, pickups and the final pose.
     static float PredictionTime(CoopCardMessage m, float horizon)
     {
-        float speed = m.Velocity.magnitude;
-        if (speed < .01f) return 0f;
+        if (m.Velocity.sqrMagnitude < .0001f) return 0f;
         int mask = CoopActorCollision.EnvironmentMask(Physics.DefaultRaycastLayers & ~CardLayers.WorldCardMask);
-        return Physics.Raycast(m.Position, m.Velocity / speed, out var hit, speed * horizon,
-            mask, QueryTriggerInteraction.Ignore) ? hit.distance / speed : horizon;
+        // Short chords follow the arc through the apex and stop extrapolation at the floor.
+        Vector3 start = m.Position;
+        int segments = Mathf.Max(1, Mathf.CeilToInt(horizon / .15f));
+        for (int i = 1; i <= segments; i++)
+        {
+            float endTime = horizon * i / segments;
+            Vector3 end = Predict(m, endTime);
+            Vector3 delta = end - start;
+            float length = delta.magnitude;
+            if (length > .0001f && Physics.Raycast(start, delta / length, out var hit, length, mask, QueryTriggerInteraction.Ignore))
+                return horizon * (i - 1 + hit.distance / length) / segments;
+            start = end;
+        }
+        return horizon;
     }
+
+    static Vector3 Predict(CoopCardMessage m, float time) =>
+        m.Position + (m.Velocity + .5f * time * Physics.gravity) * time;
 
     public void Land(WorldCard card, CoopCardMessage m)
     {
@@ -82,6 +98,13 @@ internal sealed class CoopCardFlights
             return;
         }
         bool wasInFlight = tracked.Remove(m.Card);
+        if (wasInFlight && !host)
+        {
+            // The same two-sided replica stays on the floor. Its reliable pose is final.
+            card.transform.SetPositionAndRotation(m.Position, m.Rotation);
+            CardGroundStack.TrackPhysicsPose(card);
+            return;
+        }
         ShowGround(card, m.Position, m.Rotation, wasInFlight || m.PhysicalPose != 0);
     }
 
@@ -105,9 +128,8 @@ internal sealed class CoopCardFlights
         f.State.Rotation = m.Rotation;
         f.State.Velocity = m.Velocity;
         f.SampleTime = Time.unscaledTime;
-        f.PredictionTime = PredictionTime(m, MaxPredictionTime + RemainingLead(f, f.SampleTime));
-        // The ordinary interaction ray can target the moving replica as well.
-        CardGroundStack.TrackPhysicsPose(f.Card);
+        f.CheckedHorizon = Interval * 2f + RemainingLead(f, f.SampleTime);
+        f.PredictionTime = PredictionTime(m, f.CheckedHorizon);
     }
 
     // The thrower's local card can already be one round trip ahead of the first sample.
@@ -130,9 +152,16 @@ internal sealed class CoopCardFlights
                 float elapsed = now - f.SampleTime;
                 float t = Mathf.Clamp01(elapsed / Interval);
                 float ahead = f.Sequence == 0 ? elapsed : elapsed + RemainingLead(f, now);
-                var predicted = f.State.Position + f.State.Velocity * Mathf.Min(ahead, f.PredictionTime);
+                if (ahead > f.CheckedHorizon && f.PredictionTime >= f.CheckedHorizon && f.CheckedHorizon < MaxPredictionTime)
+                {
+                    // Only missing samples need longer collision queries. Normal updates use one short chord.
+                    f.CheckedHorizon = MaxPredictionTime;
+                    f.PredictionTime = PredictionTime(f.State, f.CheckedHorizon);
+                }
+                var predicted = Predict(f.State, Mathf.Min(ahead, f.PredictionTime));
                 card.transform.SetPositionAndRotation(Vector3.Lerp(f.From, predicted, f.Sequence == 0 ? 1f : t),
                     Quaternion.Slerp(f.FromRotation, f.State.Rotation, t));
+                CardGroundStack.TrackPhysicsPose(card);
                 continue;
             }
             var body = card.PhysicsBody;

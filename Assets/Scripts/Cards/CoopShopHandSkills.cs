@@ -4,59 +4,35 @@ using UnityEngine;
 
 public sealed partial class CoopShopCards
 {
-    sealed class HandParticipant
-    {
-        public Guid Stream, Anchor;
-        public uint Token;
-        public int Limit, Taken;
-        public bool Done, CouldSort;
-        public HashSet<Guid> CollectedRequests;
-    }
-
-    readonly Func<int, float> applyHandSkill;
     uint localAssembleRun;
-    readonly CoopCardMessage[] lastHandResults = new CoopCardMessage[SkillCatalog.Count];
+    readonly Dictionary<(ulong actor, int skill), (double effectEnds, double readyAt)> guestClocks = new();
 
-    void SelectSkillHands(SkillLease lease)
+    bool CanActorUse(ulong actor, int skill) => SkillProgress.Level(skill) > 0 && (actor == local
+        ? SkillProgress.CanUse(skill) : !guestClocks.TryGetValue((actor, skill), out var clock) || clock.readyAt <= Time.timeAsDouble);
+
+    bool ActorHasActiveSkill(ulong actor, int skill) => actor == local ? SkillProgress.ActiveTime(skill) > 0f :
+        guestClocks.TryGetValue((actor, skill), out var clock) && clock.effectEnds > Time.timeAsDouble;
+
+    Vector2 GuestTimes(ulong actor, int skill)
     {
-        int skill = lease.Grant.PhysicalPose;
-        lease.Hands = new Dictionary<ulong, HandParticipant>(members.Count);
-        foreach (ulong peer in members)
-        {
-            Guid peerStream;
-            if (peer == local) peerStream = stream;
-            else if (peer == lease.Actor) peerStream = lease.Grant.Card;
-            else if (cursors.TryGetValue(peer, out var cursor) && cursor.HandsReady) peerStream = cursor.Stream;
-            else continue;
-            lease.Hands.Add(peer, new HandParticipant { Stream = peerStream, Token = skillVersions[skill],
-                Limit = SkillCatalog.Effect(skill, SkillProgress.Level(skill)), CouldSort = skill == (int)CardSkill.Sort && HeldCount(peer) >= 2 });
-        }
+        if (!guestClocks.TryGetValue((actor, skill), out var clock)) return Vector2.zero;
+        double now = Time.timeAsDouble;
+        return new Vector2((float)Math.Max(0, clock.readyAt - Math.Max(clock.effectEnds, now)),
+            (float)Math.Max(0, clock.effectEnds - now));
     }
 
-    void GrantOtherHands(SkillLease lease)
+    void StartActorTimers(ulong actor, int skill, int level, float duration)
     {
-        foreach (var entry in lease.Hands)
-        {
-            if (entry.Key == lease.Actor) continue;
-            var grant = new CoopCardMessage { Action = CoopCardAction.SkillHandGrant, PhysicalPose = lease.Grant.PhysicalPose,
-                Card = entry.Value.Stream, Request = entry.Value.Token, SkillRun = entry.Value.Token };
-            DeliverSkill(entry.Key, grant);
-        }
+        float active = skill == (int)CardSkill.Assemble ? duration : skill >= 2 ? SkillCatalog.Effect(skill, level) : 0f;
+        float cooldown = SkillCatalog.Cooldown(skill, level);
+        if (actor == local) SkillProgress.SetRoomSkill(skill, SkillProgress.Level(skill), cooldown, active, true);
+        else SetGuestTimes(actor, skill, cooldown, active);
     }
 
-    // These grants target the current peer stream. Snapshots sent to a later arrival contain timers only.
-    void ApplyHandGrant(CoopCardMessage grant)
+    void SetGuestTimes(ulong actor, int skill, float cooldown, float active)
     {
-        int skill = grant.PhysicalPose;
-        if (grant.Card != stream) return;
-        var result = lastHandResults[skill];
-        if (grant.Request < result.Request) return;
-        if (grant.Request == result.Request) { SendHandResult(result); return; }
-        grant.Action = CoopCardAction.SkillHandResult;
-        grant.Position.x = -1f;
-        lastHandResults[skill] = grant;
-        try { if (SkillsReady) grant.Position.x = RunGrantedEffect(grant, () => applyHandSkill(skill)); }
-        finally { lastHandResults[skill] = grant; SendHandResult(grant); }
+        double end = Time.timeAsDouble + active;
+        guestClocks[(actor, skill)] = (end, end + cooldown);
     }
 
     float RunGrantedEffect(CoopCardMessage grant, Func<float> use)
@@ -67,52 +43,4 @@ public sealed partial class CoopShopCards
         finally { localAssembleRun = 0; }
     }
 
-    void SendHandResult(CoopCardMessage result)
-    {
-        if (local == host) ReceiveHandResult(local, result);
-        else send(host, result);
-    }
-
-    void ReceiveHandResult(ulong actor, CoopCardMessage result)
-    {
-        int skill = result.PhysicalPose;
-        var lease = skillLeases[skill];
-        if (lease?.Hands == null || lease.Actor == actor || !lease.Hands.TryGetValue(actor, out var hand)
-            || result.Card != hand.Stream || result.Request != hand.Token) return;
-        RecordHandResult(skill, actor, result.Position.x);
-    }
-
-    void RecordHandResult(int skill, ulong actor, float duration)
-    {
-        var lease = skillLeases[skill];
-        if (lease?.Hands == null || !lease.Hands.TryGetValue(actor, out var hand) || hand.Done) return;
-        hand.Done = true;
-        bool valid = duration >= 0f && !float.IsInfinity(duration);
-        bool used = skill == (int)CardSkill.Assemble ? hand.Taken > 0 : valid;
-        if (used && !lease.Charged)
-        {
-            lease.Charged = true;
-            SkillProgress.Used(skill, valid ? Mathf.Clamp(duration, 0f, 60f) : 0f);
-            skillCheckpointSerial++;
-            PublishSkill(skill);
-        }
-        foreach (var participant in lease.Hands.Values) if (!participant.Done) return;
-        FinishSkill(skill);
-    }
-
-    void InterruptHand(int skill, ulong actor)
-    {
-        var lease = skillLeases[skill];
-        if (lease?.Hands == null || !lease.Hands.TryGetValue(actor, out var hand) || hand.Done) return;
-        RecordHandResult(skill, actor, hand.CouldSort ? 0f : -1f);
-    }
-
-    bool PreservePendingHandCooldown(int skill)
-    {
-        var lease = skillLeases[skill];
-        if (lease?.Hands == null || lease.Charged) return false;
-        foreach (var hand in lease.Hands.Values)
-            if (!hand.Done && (hand.Taken > 0 || hand.CouldSort)) return true;
-        return false;
-    }
 }

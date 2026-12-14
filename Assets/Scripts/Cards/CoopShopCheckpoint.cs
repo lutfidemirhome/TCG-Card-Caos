@@ -6,7 +6,8 @@ using UnityEngine;
 
 public sealed partial class CoopShopCards
 {
-    [Serializable] class Checkpoint { public int version; public List<Item> items; public SkillSaveRecord skills; }
+    [Serializable] class Checkpoint { public int version; public List<Item> items; public SkillSaveRecord skills; public List<GuestSkillTime> guestTimers; }
+    [Serializable] sealed class GuestSkillTime { public ulong actor; public int skill; public float cooldown, active; }
     [Serializable] class Item
     {
         public string id, slot;
@@ -21,6 +22,13 @@ public sealed partial class CoopShopCards
         [NonSerialized] public Guid cardId;
         [NonSerialized] public Guid? slotId;
     }
+    readonly HashSet<CardShelf> restoredShelves = new();
+    void RefreshRestoredSigns()
+    {
+        foreach (var shelf in restoredShelves) CabinetSignCompleteOverlay.Refresh(shelf);
+        restoredShelves.Clear();
+    }
+
     string checkpointPath;
     uint savedRevision;
     long savedSkillStamp, pendingSkillStamp;
@@ -50,12 +58,13 @@ public sealed partial class CoopShopCards
         {
             List<(CoopCardMessage message, ThrownPhysicsSaveState physics)> placements = null;
             SkillSaveRecord savedSkills = null;
+            List<GuestSkillTime> guestTimers = null;
             foreach (string candidate in new[] { path, path + ".bak" })
             {
                 try
                 {
                     if (!File.Exists(candidate)) continue;
-                    placements = DecodeCheckpoint(File.ReadAllText(candidate), out savedSkills);
+                    placements = DecodeCheckpoint(File.ReadAllText(candidate), out savedSkills, out guestTimers);
                     if (placements != null) { recoveredBackup = candidate != path; break; }
                 }
                 catch (Exception ex) when (ex is IOException || ex is ArgumentException || ex is UnauthorizedAccessException)
@@ -79,7 +88,15 @@ public sealed partial class CoopShopCards
                     Commit(m);
                 }
             }
+            RefreshRestoredSigns();
             if (savedSkills != null || CoopSession.InShop) SkillProgress.Restore(savedSkills);
+            guestClocks.Clear();
+            if (guestTimers != null)
+                foreach (var timer in guestTimers)
+                    if (timer != null && timer.actor != 0 && timer.actor != host && IsSkill(timer.skill)
+                        && SkillProgress.Level(timer.skill) > 0 && timer.cooldown >= 0 && timer.cooldown <= SkillCatalog.MaxCooldown(timer.skill)
+                        && timer.active >= 0 && timer.active <= 60)
+                        SetGuestTimes(timer.actor, timer.skill, timer.cooldown, timer.active);
         }
         checkpointPath = path;
         savedRevision = resume && !recoveredBackup ? revision : uint.MaxValue;
@@ -88,8 +105,9 @@ public sealed partial class CoopShopCards
         return FlushCheckpoint();
     }
 
-    List<(CoopCardMessage message, ThrownPhysicsSaveState physics)> DecodeCheckpoint(string json, out SkillSaveRecord skills)
+    List<(CoopCardMessage message, ThrownPhysicsSaveState physics)> DecodeCheckpoint(string json, out SkillSaveRecord skills, out List<GuestSkillTime> guestTimers)
     {
+        guestTimers = null;
         skills = null;
         var data = JsonUtility.FromJson<Checkpoint>(json);
         if (data == null || (data.version != 1 && data.version != 2) || data.items == null) return null;
@@ -131,6 +149,7 @@ public sealed partial class CoopShopCards
                 if (ids.Contains(pack)) return null;
                 foreach (Guid sibling in layout.Products(pack)) if (!ids.Contains(sibling)) return null;
             }
+        guestTimers = data.guestTimers;
         skills = data.skills;
         return result;
     }
@@ -210,12 +229,25 @@ public sealed partial class CoopShopCards
         {
             // Selection and the currently aimed shelf belong to each individual player.
             data.skills.autoshelving = null;
-            for (int i = 0; i < skillLeases.Length; i++)
-            {
-                // A granted effect might already have happened on the requesting machine.
-                if (PreservePendingHandCooldown(i))
-                    data.skills.cooldowns[i] = SkillCatalog.Cooldown(i, data.skills.levels[i]);
+            for (int i = 0; i < SkillCatalog.Count; i++)
                 timers |= data.skills.cooldowns[i] > 0f || data.skills.activeTimes[i] > 0f;
+            data.guestTimers = new List<GuestSkillTime>();
+            foreach (var entry in guestClocks)
+            {
+                var time = GuestTimes(entry.Key.actor, entry.Key.skill);
+                if (time == Vector2.zero) continue;
+                data.guestTimers.Add(new GuestSkillTime { actor = entry.Key.actor, skill = entry.Key.skill, cooldown = time.x, active = time.y });
+                timers = true;
+            }
+            foreach (var entry in skillLeases)
+            {
+                var lease = entry.Value;
+                if (!lease.CouldSort && lease.Taken == 0) continue;
+                int skill = entry.Key.skill;
+                float cost = SkillCatalog.Cooldown(skill, lease.Level);
+                if (lease.Actor == host) data.skills.cooldowns[skill] = cost;
+                else data.guestTimers.Add(new GuestSkillTime { actor = lease.Actor, skill = skill, cooldown = cost });
+                timers = true;
             }
         }
         foreach (var m in states.Values)

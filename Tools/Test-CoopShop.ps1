@@ -6,7 +6,7 @@ Runs shop regressions in isolated, muted Windows players. Build the player with 
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('store','gallery','legacy','hands','aisle','render-tour','endurance','finish-shop','upper-shop','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa','dense-seed','dense-join','dense-resume','aim-shop','busy-empty','busy-full','throw-shop','skills')]
+    [ValidateSet('store','gallery','legacy','hands','aisle','render-tour','endurance','finish-shop','upper-shop','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa','dense-seed','dense-join','dense-resume','aim-shop','busy-empty','busy-full','throw-shop','guest-burst','skills')]
     [string[]]$Cases = @('store','gallery','legacy','upper-shop','full-shop','pressure','crash-before','crash-ack','crash-after','crash-psa'),
     [string]$PlayerPath = (Join-Path $env:TEMP 'TCGCoopShopQA/player/CoopShopQA.exe'),
     [string]$FixtureDirectory,
@@ -33,7 +33,7 @@ function Start-Peer($number, $scenario, $folder) {
         '-coop-qa-case', $scenario, '-coop-qa-dir', $folder, '-coop-qa-peer', "$number",
         '-logFile', (Join-Path $folder "$scenario-$number.log"))
     if ($fullHdTour) { $arguments += @('-coop-qa-tour-height','1080') }
-    if ($scenario -in @('full-shop','upper-shop','dense-join','throw-shop') -or ($number -ne 1 -and $scenario -in @('busy-empty','busy-full'))) { $arguments += '-nographics' }
+    if ($scenario -in @('full-shop','upper-shop','dense-join','throw-shop','guest-burst') -or ($number -ne 1 -and $scenario -in @('busy-empty','busy-full'))) { $arguments += '-nographics' }
     & $launcher -QAPlayer $player.FullName -ProofDirectory $folder -PlayerArguments $arguments -PassThru
 }
 
@@ -90,7 +90,7 @@ foreach ($scenario in ($Cases | Select-Object -Unique)) {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'tests/fixtures/pre-gallery-room-v2.json') -Destination (Join-Path $folder 'legacy.json')
         }
         foreach ($number in $numbers) { $processes += Start-Peer $number $scenario $folder }
-        $seconds = if ($scenario -eq 'finish-shop') { 7350 } elseif ($scenario -eq 'endurance') { 3850 } elseif ($scenario -eq 'render-tour') { 480 } elseif ($scenario -eq 'store') { 1800 } elseif ($scenario -in @('full-shop','upper-shop','dense-seed','dense-join','dense-resume','busy-full','busy-empty','throw-shop')) { 900 } else { 240 }
+        $seconds = if ($scenario -eq 'finish-shop') { 7350 } elseif ($scenario -eq 'endurance') { 3850 } elseif ($scenario -eq 'render-tour') { 480 } elseif ($scenario -eq 'store') { 1800 } elseif ($scenario -in @('full-shop','upper-shop','dense-seed','dense-join','dense-resume','busy-full','busy-empty','throw-shop','guest-burst')) { 900 } else { 240 }
         $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
         $terminated = $false
         while (@($processes | Where-Object { !$_.HasExited }).Count -gt 0) {

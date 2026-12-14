@@ -6,6 +6,34 @@ using UnityEngine.SceneManagement;
 
 public partial class CoopShopQaPlayer
 {
+    void CheckGallerySignCables()
+    {
+        int shortened = 0;
+        foreach (var shelf in FindObjectsByType<CardShelf>())
+        foreach (var filter in shelf.GetComponentsInChildren<MeshFilter>())
+        {
+            if (filter.name != CabinetSignCompleteOverlay.SignObjectName && filter.name != "CategorySignBack") continue;
+            var sign = filter.transform;
+            float face = sign.TransformPoint(Vector3.up * .25f).y;
+            foreach (var deck in ShopDecks.Skip(1))
+            {
+                if (deck <= face || deck - face > 2f) continue;
+                foreach (var side in new[] { -.9f, .9f })
+                {
+                    var tip = sign.TransformPoint(new Vector3(side, filter.sharedMesh.bounds.max.y, 0f));
+                    var probe = new Vector3(tip.x, deck + .12f, tip.z);
+                    var hits = Physics.RaycastAll(probe, Vector3.down, .22f, ~0, QueryTriggerInteraction.Ignore);
+                    if (hits.Any(h => h.normal.y > .8f && !h.collider.GetComponentInParent<CardShelf>() &&
+                        Mathf.Abs(h.point.y - deck) < .03f))
+                        Check(tip.y < deck, "cable above walkable floor at " + shelf.name);
+                }
+            }
+            if (filter.sharedMesh.name == "ShortSignCables") shortened++;
+        }
+        Check(shortened > 0, "serialized co-op cable meshes loaded");
+        Record(shortened + " front/back sign meshes shortened under gallery floors");
+    }
+
     IEnumerator WalkGallery()
     {
         GameObject ShopRoot(string name) => SceneManager.GetActiveScene().GetRootGameObjects().SingleOrDefault(r => r.name == name);
@@ -26,6 +54,7 @@ public partial class CoopShopQaPlayer
 
         BeginPhase("three-bot shop");
         yield return Enter("coop");
+        CheckGallerySignCables();
         var gallery = ShopRoot("Third Floor");
         var wallPrints = new[] { "GlacierRay", "PetalHare", "EclipseOwl", "DuneScarab" };
         var cameraTransform = Camera.main.transform;

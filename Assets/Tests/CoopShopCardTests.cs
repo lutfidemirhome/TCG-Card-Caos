@@ -1008,6 +1008,34 @@ public class CoopShopCardTests
         }
     }
 
+    [UnityEngine.TestTools.UnityTest]
+    public System.Collections.IEnumerator MissingThrowSamplesKeepFallingUntilTheFloor()
+    {
+        StartSession(Guest);
+        // An isolated landing surface keeps the test independent of the active shop's colliders.
+        var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        floor.transform.SetParent(root.transform, false);
+        floor.transform.position = new Vector3(900f, 100f, 900f);
+        floor.transform.localScale = new Vector3(20f, .1f, 20f);
+        Physics.SyncTransforms();
+        var release = floor.transform.position + Vector3.up * .64f;
+        var flight = new CoopCardMessage { Action = CoopCardAction.Flight, Card = Id(first), Revision = 1,
+            Position = release, Rotation = Quaternion.identity, Velocity = Vector3.right * 2f };
+        session.Receive(Host, flight);
+        // Drop five consecutive unreliable 15 Hz samples. The reliable flight and final landing still arrive.
+        float start = Time.unscaledTime;
+        while (Time.unscaledTime - start < .39f) { session.Tick(); yield return null; }
+        session.Tick();
+        Assert.That(first.transform.position.y, Is.InRange(floor.transform.position.y + .035f, release.y - .2f),
+            "the visible replica should fall during the sample gap and stop at the floor");
+        Assert.That(first.transform.position.x, Is.GreaterThan(release.x + .45f));
+        flight.Action = CoopCardAction.Ground;
+        flight.Revision++;
+        flight.Position = floor.transform.position + new Vector3(.66f, .055f, 0f);
+        session.Receive(Host, flight);
+        Assert.That(Vector3.Distance(first.transform.position, flight.Position), Is.LessThan(.0001f));
+    }
+
     [Test]
     public void DelayedFlightSamplesCannotMoveALandedCard()
     {
@@ -1113,7 +1141,7 @@ public class CoopShopCardTests
     [TestCase(CardSkill.ShelfGuide)]
     [TestCase(CardSkill.Insight)]
     [TestCase(CardSkill.Autoshelving)]
-    public void HostSerializesSkillPointAndUseAndLateJoinReceivesTheActiveWindow(CardSkill ability)
+    public void SharedPurchaseAllowsConcurrentUseAndReconnectRestoresOnlyOwnTimer(CardSkill ability)
     {
         int skill = (int)ability;
         var previous = BeginSkillTest();
@@ -1139,8 +1167,8 @@ public class CoopShopCardTests
             session.Receive(Guest, use);
             var grant = delivered.Single(m => m.Action == CoopCardAction.SkillGrant);
             int hostUses = 0;
-            Assert.That(session.RequestSkillUse(skill, () => { hostUses++; return 0f; }), Is.False);
-            Assert.That(hostUses, Is.Zero);
+            Assert.That(session.RequestSkillUse(skill, () => { hostUses++; return 0f; }), Is.True);
+            Assert.That(hostUses, Is.EqualTo(1));
             var result = grant;
             result.Action = CoopCardAction.SkillResult;
             result.Position.x = 0f;
@@ -1163,7 +1191,7 @@ public class CoopShopCardTests
             Assert.That(SkillProgress.CompletedRows, Is.EqualTo(2));
             Assert.That(SkillProgress.Level(skill), Is.EqualTo(1));
             Assert.That(SkillProgress.Points, Is.Zero);
-            Assert.That(SkillProgress.ActiveTime(skill), Is.EqualTo(SkillCatalog.Effect(skill, 1) - 2f));
+            Assert.That(SkillProgress.ActiveTime(skill), Is.EqualTo(SkillCatalog.Effect(skill, 1)).Within(0.15f));
             Assert.That(SkillProgress.Cooldown(skill), Is.EqualTo(SkillCatalog.Cooldown(skill, 1)));
             session.Receive(Host, snapshot);
             Assert.That(session.RequestSkillUse(skill, () => 0f), Is.False);

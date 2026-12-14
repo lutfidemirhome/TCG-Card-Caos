@@ -14,7 +14,7 @@ Botlu mağaza yalnızca ayrı, sessiz Windows otomasyon derlemesinde test aracı
 6. Sesli sohbette bir oyuncuyu ve tüm oyuncuları susturmayı, sesi yeniden açmayı ve konuşma göstergesini doğrula. Sesli son dinleme testini Steam teslimine ayır.
 7. 45–60 dakikalık oturumun sonunda kaydet, tekrar yükle ve oda ilerlemesini karşılaştır.
 
-Dört ayrı yerel oyuncuda ana ve yan becerileri sınamak için sessiz Windows test sürümünde `./Tools/Test-CoopShop.ps1 -Cases skills` çalıştır. Oyuncular sırayla dört sandığı açar, ev sahibi ve bir misafir ayrı ayrı Shift ve Space kullanır. Altı tamamlanmış rafı temsil eden test kaydıyla beş ortak puan kazanılır. Farklı oyuncular beş ana beceriyi satın alır ve kendi kısayolunun çağırdığı oyun kodundan kullanır. Her oyuncu kendi elinde sıralamayı, kart toplamayı, aktif süreleri ve ortak bekleme süresini kontrol eder.
+Dört ayrı yerel oyuncuda ana ve yan becerileri sınamak için sessiz Windows test sürümünde `./Tools/Test-CoopShop.ps1 -Cases skills` çalıştır. Oyuncular sırayla dört sandığı açar, ev sahibi ve bir misafir ayrı ayrı Shift ve Space kullanır. Altı tamamlanmış rafı temsil eden test kaydıyla beş ortak puan kazanılır. Farklı oyuncular beş ana beceriyi satın alır ve kendi kısayolunun çağırdığı oyun kodundan kullanır. Beceriyi kullanan oyuncunun eli, işaretleri ve süreleri değişir. Diğer oyuncular aynı beceriyi kullanmaya hazır kalır. Ev sahibi otomatik dizmeyi kullanmadan bir misafir kartını otomatik yerleştirir.
 
 Sesli sohbeti mikrofon veya hoparlör açmadan denemek için proje kökünde `dotnet run --project Tools/tests/voice/Voice.csproj --artifacts-path Library/VoiceTests` çalıştır. İki farklı konuşma kullanmak için komutun sonuna `-- birinci.wav ikinci.wav` ekle. Girdiler 24 kHz, 16 bit, mono PCM biçimindedir. Oyun sesi yönlendirir ve oynatma tamponunu doldurur. Test, Steam ses kodlayıcısını ve ses aygıtlarını taklit eder, her alıcıdaki örnekleri kaynakla karşılaştırır. Gerçek mikrofon ve Steam kodlayıcısı iki hesaplı son provada denenir.
 
@@ -28,6 +28,13 @@ Windows’ta bağımsız test için `TCG_SILENT_QA` tanımlı, ayrı kayıt dizi
 - RTX 5060 Ti üzerinde 1280 × 720 çözünürlükte, 120 FPS sınırıyla, gerçek kamera görüntüsü çizilirken bir oyuncu ve üç botla 106 metrelik rota ölçüldü. Alt kat, merdiven ve üst katta kare sürelerinin yüzde 95’i 8,33 ms veya altındaydı. 4.043 karenin en uzunu 25,58 ms sürdü.
 - 45 dakikalık bağımsız Windows oturumunda üç bot 105 normal kart yerleştirmesi, 44 PSA yerleştirmesi ve 10 paket açılışı yaptı. Yeni açılan mağazada 4.980 kart kimliği, 100 kapalı paket kimliği ve 139 dolu yuvanın kart eşleşmeleri kayıt öncesiyle birebir aynıydı. Oyun günlüğünde hata veya istisna yoktu.
 
+### Kayıttan dönüş, kat döşemesi ve hızlı atış
+
+- Çok Oyunculu girişini kayıtsız, yedek kayıtlı ve kayıtlı hesapla aç. Son kayıt tarihini ve devam seçimini oda kurmadan kontrol et. Yeni oyun seçilirse kaydı değiştirmek için onay iste.
+- Dolu kaydı aç ve bir misafiri mağazaya sonradan al. Kimse karta dokunmadan bütün yeşil tabelaların dolap içerikleriyle eşleştiğini kontrol et.
+- Üç ara döşemenin altından ve üstünden bir dolabı hedefle. Aynı katta normal ve PSA kartlarını yerleştir. Her iki tabela ipinin üzerindeki yürünebilir zeminin içinde bittiğini kontrol et.
+- `guest-burst` ile 20 kartı aynı noktaya 70 ms aralıkla at. Atan misafirin kare sürelerini ve dört oyuncuda son konumları karşılaştır. `full-shop` Japon paketini açma ve ele toplama sürelerini, `skills` misafirin yetenekle kart çekmesini ayrı kaydeder.
+
 ### Yürüyüş ve kart netliği
 
 - Üç botlu mağazada kart taşıyan karakteri düz zeminde, merdiveni çıkarken ve inerken yandan izle. Ayağın basamağa bastığı 120 ölçümün 118’inde taban ile basamak arasındaki fark 1 cm’nin altındaydı. Sıçrama ve iniş düzeltmesinden sonraki üç botlu tekrarda 138 temas ölçümünün 131 tanesi 1 cm altındaydı, ortanca fark 3 mm idi. Dört karakterin yürümesi, iki karakterin yerinde ve koşarken zıplaması ve kart dokusunu paylaşan iki kartın elde tutuş ve nişan istekleri dâhil 40 PlayMode testi geçti.
@@ -36,9 +43,9 @@ Windows’ta bağımsız test için `TCG_SILENT_QA` tanımlı, ayrı kayıt dizi
 
 ### Ortak yetenekler ve karakter hareketi
 
-- Oda puanıyla bir yeteneği yükselt. İki oyuncunun aynı son puanı harcamayı denemesi, kaydedip yeniden açma ve oturuma sonradan katılma durumlarında herkes aynı seviyeyi ve kalan süreyi görmeli.
-- İki oyuncu farklı serilerden kart tutsun. Oyunculardan biri sıralamayı kullandığında iki el de bir kez sıralanmalı. Toplama kullanıldığında her el kendi seçili kartının serisinden kart almalı. İki el aynı kartı hedeflediğinde fiziksel kartın tek bir sahibi olmalı. Hiçbir oyuncunun elinde uygun kart yokken bu işlemi yapmak ortak bekleme süresini başlatmamalı.
-- Raf rehberi, eş kartları gösterme ve otomatik dizmenin süresini iki oyuncuda karşılaştır. Her oyuncu kendi kartıyla etkileşebilmeli. Süre dolmadan katılan üçüncü bir oyuncu kalan süreyi görmeli.
+- Oda puanıyla bir yeteneği yükselt. İki oyuncunun aynı son puanı harcamayı denemesi, kaydedip yeniden açma ve oturuma sonradan katılma durumlarında herkes aynı seviyeyi görmeli. Kayıt ve yeniden bağlantı sonrasında her oyuncu kendi etkinlik ve bekleme süresini almalı.
+- İki oyuncu farklı serilerden kart tutsun. Sıralama yalnızca kullananın elini düzenlemeli. Toplama, o oyuncunun seçili serisinden kartları kendi eline getirmeli. İkisi aynı anda topladığında her fiziksel kartın tek sahibi olmalı. Kullananın elinde uygun kart yoksa kendi bekleme süresi başlamamalı.
+- Raf rehberi, eş kartları gösterme ve otomatik dizmenin süresini iki oyuncuda karşılaştır. Yalnızca kullanan oyuncu işaretleri görmeli ve kendi kartını otomatik yerleştirebilmeli. Yeni katılan üçüncü oyuncunun becerisi hazır olmalı. Dolap rehberinde kapalı bir duvarın arkasından yalnız kontur görünmeli.
 - Oyunculardan biri hız sandığını açsın. Diğer oyuncu Shift ile yürüyüşten koşuya geçsin. İkisinin de koşma yeteneği açılmalı ve yalnızca hızlanan karakterin animasyonu değişmeli. Hareketi bıraktığında hafif nefes alma animasyonu devreye girmeli.
 - Karakter seçiminde dört modelin ayakları kadraja sığmalı ve yatay sürükleme sırasında dikey eksen sabit kalmalı. Üç botlu mağazada bir oyuncuyu düz zeminde, merdivende iki yönde ve kart taşırken kayda al. Özellikle basamağın kenarındaki topuğu ve ayakkabı ucunu videodan kontrol et.
 

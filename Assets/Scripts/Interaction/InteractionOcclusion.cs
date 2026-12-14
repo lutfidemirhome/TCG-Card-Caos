@@ -7,7 +7,45 @@ public static class InteractionOcclusion
 {
     const float Clearance = 0.03f;
     const float FloorThroughMargin = 0.08f;
-    static readonly RaycastHit[] Hits = new RaycastHit[32];
+    static RaycastHit[] Hits = new RaycastHit[32];
+
+    static int Query(Ray ray, float distance)
+    {
+        CardLayers.EnsureInitialized();
+        int mask = CoopActorCollision.EnvironmentMask(Physics.DefaultRaycastLayers & ~CardLayers.WorldCardMask);
+        int count;
+        while ((count = Physics.RaycastNonAlloc(ray, Hits, distance, mask, QueryTriggerInteraction.Ignore)) == Hits.Length)
+            System.Array.Resize(ref Hits, Hits.Length * 2);
+        return count;
+    }
+
+    // Some gallery tiles are single-sided meshes. Probe from the higher endpoint
+    // so the same solid deck blocks both clients looking up and clients looking down.
+    internal static bool CrossesCoopFloor(Vector3 from, Vector3 to)
+    {
+        if (Mathf.Abs(from.y - to.y) <= FloorThroughMargin) return false;
+        Vector3 top = from.y > to.y ? from : to;
+        Vector3 bottom = from.y > to.y ? to : from;
+        Vector3 direction = (bottom - top).normalized;
+        var ray = new Ray(top - direction * Clearance, direction);
+        int count = Query(ray, Vector3.Distance(top, bottom) + Clearance);
+        for (int i = 0; i < count; i++)
+        {
+            var hit = Hits[i];
+            if (hit.point.y > bottom.y + FloorThroughMargin && IsCoopFloor(hit.collider))
+                return true;
+        }
+        return false;
+    }
+
+    static bool IsCoopFloor(Collider collider)
+    {
+        string name = collider.name;
+        return name.StartsWith("Floor_Var01", System.StringComparison.Ordinal)
+            || name.StartsWith("Gallery tile ", System.StringComparison.Ordinal)
+            || name.StartsWith("Deck slab ", System.StringComparison.Ordinal)
+            || ShopDogArea.IsStructuralFloor(collider);
+    }
 
     public static bool IsOccluded(Ray ray, float targetDistance, float maxDistance, bool recoverItemInsidePlant = false)
     {
@@ -18,14 +56,7 @@ public static class InteractionOcclusion
         if (probeDistance <= 0f)
             return false;
 
-        CardLayers.EnsureInitialized();
-        int mask = CoopActorCollision.EnvironmentMask(Physics.DefaultRaycastLayers & ~CardLayers.WorldCardMask);
-        int hitCount = Physics.RaycastNonAlloc(
-            ray,
-            Hits,
-            probeDistance,
-            mask,
-            QueryTriggerInteraction.Ignore);
+        int hitCount = Query(ray, probeDistance);
 
         for (int i = 0; i < hitCount; i++)
         {
@@ -45,7 +76,7 @@ public static class InteractionOcclusion
                 && plant.ContainsCeilingBlockedPoint(collider, ray.GetPoint(targetDistance)))
                 continue;
 
-            if (IsFloorSlab(collider))
+            if (IsFloorSlab(collider) || (CoopSession.InShop && IsCoopFloor(collider)))
             {
                 if (BlocksThroughFloor(hit, ray, targetDistance))
                     return true;
@@ -57,7 +88,8 @@ public static class InteractionOcclusion
                 return true;
         }
 
-        return false;
+        return CoopSession.InShop && ray.direction.y > 0f
+            && CrossesCoopFloor(ray.origin, ray.GetPoint(Mathf.Min(targetDistance, maxDistance)));
     }
 
     static bool IsFloorSlab(Collider collider)
