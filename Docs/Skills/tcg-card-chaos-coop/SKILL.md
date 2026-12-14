@@ -42,6 +42,12 @@ Bu projede co-op işine başlarken çalıştığın proje kopyasındaki `AGENTS.
 
 - `guest-burst` senaryosunda bir misafir aynı noktaya 70 ms aralıklarla iki elden 20 normal ve PSA kartı atar. Dört oyuncunun iniş konumlarını ve atan misafirin 50 ms üzerindeki karelerini karşılaştır. `full-shop` ve `skills` içindeki paket açma, beş kartı ele alma ve Toplama ölçümlerini ayrı oku. Paket açılış animasyonunun süresi ile bir karedeki takılma farklı ölçümlerdir.
 
+## Steam sürümü
+
+- Yalnızca doğrulanmış Windows `Content` klasörünü depoya yükle. İki bilgisayarlı test kopyalarındaki sessiz başlatıcıyı, `steam_appid.txt` dosyasını veya test yönergelerini ekleme. SteamPipe yapılandırmasında otomatik yayın kullanma. 2.0.0 derlemesi (27391216), mağaza ve iki dilde Büyük Güncelleme duyurusu 15 Aralık 2026 tarihinde kullanıcı onayıyla yayımlandı. Yeni yayınlar için ayrıca onay al. Kış İndirimi bitse bile kullanıcı ayrıca isteyene kadar güncelleme görünürlük turu başlatma.
+- Mağaza güncellemesinde tek oyunculuyu koru. Çevrimiçi co-op için dört kat ve 10.260 kart, tek oyunculu dükkân için iki kat ve 5.480 kart geçerli. 4.780 yeni Japonca kart co-op toplamına dahil. Altı onaylı PNG ve yatay müzikli v4 fragman için sırayı [durum kaydından](references/coop-durumu.md) denetle. Yüklemeyi ve yayımlamayı ayrı tut.
+- Eski tek oyunculu kayıtları ayrı test profilinde aç. Kartların kimliklerini, raf konumlarını, kapalı paket içeriklerini ve eldeki sırayı karşılaştır. Yerel çok oyunculu başarım testinde son kartı misafire koydur. İki farklı Steam hesabındaki gerçek başarım kontrolünü ayrı izle.
+
 ## Her değişiklikte hafızayı güncelle
 
 1. Yeni co-op özelliği, düzeltme veya değişen kullanıcı kararı için aynı çalışma içinde [Co-op durumu](references/coop-durumu.md) dosyasındaki ilgili maddeyi düzenle. Davranışı ve dokunan oyuncuları belirt. Bir karar değiştiğinde önceki açıklamanın yerine güncel kuralı yaz.
