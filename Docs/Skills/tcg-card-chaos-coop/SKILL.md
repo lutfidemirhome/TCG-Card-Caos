@@ -42,6 +42,18 @@ Bu projede co-op işine başlarken çalıştığın proje kopyasındaki `AGENTS.
 
 - `guest-burst` senaryosunda bir misafir aynı noktaya 70 ms aralıklarla iki elden 20 normal ve PSA kartı atar. Dört oyuncunun iniş konumlarını ve atan misafirin 50 ms üzerindeki karelerini karşılaştır. `full-shop` ve `skills` içindeki paket açma, beş kartı ele alma ve Toplama ölçümlerini ayrı oku. Paket açılış animasyonunun süresi ile bir karedeki takılma farklı ölçümlerdir.
 
+## Fragman çekimleri
+
+- Sonraki çekimde `cpi-co-op` dalındaki [fragman kılavuzunu](../../../Tools/CoopTrailer/README.md) aç. Üç referans video `Tools/CoopTrailer/Masters` altında Git LFS ile saklanır. Kart zamanları, ses kayıtları ve enstrümanlar `Tools/CoopTrailer/Audio` içindedir. Arşivleri ve araçları oyun dalına taşımadan çekim dalında çalış.
+
+- Kartları yerden toplama ve serbest atış sahnelerini oyuncunun gözünden çek. Karakteri ve ellerini kadraja alma. Dereceli kartı bir kez yerleştir ve İngilizce başlıkta `GRADED TCG CARDS` kullan. Ava ile Mia ve kısa saçlı Liam ile Noah aynı görünümü çekimler boyunca korusun.
+- Merdivende ve üst katlarda ayakkabıların yerle temasını her karede kontrol et. Basamakları çekimdeki gerçek yüzeyden örnekle. Oyunda kullanılan kontrolcü ve animasyonları fragmana özel ayarlar için değiştirme.
+- Ham çekimlerde müzik kapalı kalır. Oyun efektlerinin zamanlarını kaydet ve efektleri çevrimdışı eşleştir. V3 yalnızca oyun efektleriyle korunur. Kullanıcının istediği V4 kopyasında görüntüyü yeniden kodlamadan sürekli müzik, kadın ve erkek kutlama sesleri, köpek havlamaları ve hafif adımları ayrı bir ses kanalında miksle. Normal oyuncunun ses ayarları değişmez.
+
+- Kullanıcının beğendiği yatay V4 Music kopyasını koru. Telefon sürümünde 1080×1920 ve 60 fps çekim için `Capture.ps1 -Portrait -Height 1920` kullan. Karakter menüsü tek sayfa, paketteki kartlar iki sıradır. Görünümü yalnızca fragman için ayarla. Yatay kurgudaki kesme zamanlarını ve aynı AAC sesini koru. Ayrıntılar [fragman kılavuzunda](../../../Tools/CoopTrailer/README.md).
+
+- İkinci dikey sosyal medya kurgusu V5 için V4 Mobile ham çekimlerini, aynı kart, adım, kutlama ve köpek seslerini kullan. Efektleri yeni kesmelere eşleştir. 32 saniyelik 150 BPM müzik ve konuşma balonları sadece videoya aittir.
+
 ## Her değişiklikte hafızayı güncelle
 
 1. Yeni co-op özelliği, düzeltme veya değişen kullanıcı kararı için aynı çalışma içinde [Co-op durumu](references/coop-durumu.md) dosyasındaki ilgili maddeyi düzenle. Davranışı ve dokunan oyuncuları belirt. Bir karar değiştiğinde önceki açıklamanın yerine güncel kuralı yaz.
